@@ -102,6 +102,8 @@ class ProjectBuild {
                     NAME === 'vector-assets' && INPUT === 'modules/rendering/sprite-animation.js';
                 // Both artwork-independent sprite rigs and vector actors share this numeric pose format.
                 const POSE_CONTRACT = NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
+                // Share one numeric depth code without bundling renderer initialization.
+                const DEPTH_CODE = NAME === 'blob-shadow' && INPUT === 'modules/rendering/depth-code.js';
                 const MOTION_FORMAT =
                     NAME === 'motion-training' && INPUT === 'modules/motion-matching/motion-format.js';
                 if (
@@ -113,7 +115,8 @@ class ProjectBuild {
                     !SURFACE_CONTRACT &&
                     !SPRITE_PREPARATION &&
                     !POSE_CONTRACT &&
-                    !MOTION_FORMAT
+                    !MOTION_FORMAT &&
+                    !DEPTH_CODE
                 ) {
                     throw new Error(`${NAME} 소스 밖의 런타임 의존성은 허용하지 않습니다: ${INPUT}`);
                 }

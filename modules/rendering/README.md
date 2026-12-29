@@ -255,7 +255,7 @@ POST.resolve({ exposure: 1, toneMapping: 'filmic', bloomIntensity: 0.65 });
 - HDR은 `device.halfFloatRenderTargetsSupported`가 true일 때 명시적으로 선택합니다. 미지원 시 오류이며 자동 품질 전환은 하지 않습니다. `hdr:false`인 RGBA8도 동일한 출력 API를 사용합니다.
 - Tone Mapping은 `none`(clamp), `reinhard`, `filmic`(ACES-style 근사)입니다. 노출은 선형 배수입니다. Bloom은 노출 전 밝기에 threshold/soft knee를 적용한 뒤 저해상도 분리 Gaussian blur로 합성합니다. Bloom은 자체 발광 또는 반사광의 고휘도 번짐이며 주변 물체를 직접 조명하지 않습니다.
 - `bloomScale:0`은 Bloom 자원과 파이프라인을 만들지 않습니다. HDR에서 0.25/0.5를 지정하면 두 RGBA16F 타깃과 셰이더를 미리 준비하며, `bloomIntensity:0`일 때 해당 패스를 실행하지 않습니다. 강도·노출·tone 설정은 uniform으로 갱신합니다.
-- PERF: 1080p RGBA8 scene 7.91MiB, RGBA16F 15.82MiB; Bloom 1/4 해상도 1.98MiB, 1/2 해상도 7.91MiB(두 장 합계). 출력 draw 1회, Bloom 활성 시 저해상도 draw 3회 추가. 광원/오브젝트 수와 무관합니다. GPU ms는 실제 기기 계측 필요. 리사이즈는 프레임 밖에서 dispose 후 재생성합니다.
+- PERF: 1080p RGBA8 scene 7.91MiB, RGBA16F 15.82MiB; Bloom 1/4 해상도 1.98MiB, 1/2 해상도 7.91MiB(두 장 합계). 출력 draw 1회, Bloom 활성 시 저해상도 draw 3회 추가. 광원/오브젝트 수와 무관합니다. GPU ms는 실제 기기 계측 필요. 리사이즈는 프레임 밖에서 재생성합니다. 새 PostProcess2D 생성에 성공한 후 이전 인스턴스를 dispose하면 할당 실패에도 기존 장면을 유지할 수 있습니다. 선택형 depth:true / stencil:true는 scene target만 확장하고 bloom 타깃은 그대로 color-only입니다.
 
 #### 시각 저점 프리셋과 그레이딩
 
@@ -502,7 +502,18 @@ ctx.endFrame();
 
 깊이는 각 정점에 담으므로 깊이만 바뀌는 path·analytic primitive·gradient·glyph·일반/posed quad는 같은 배치에 남습니다. 깊이 검사·기록·비교 함수가 달라지면 이전 배치를 제출합니다. `drawMesh()`와 `drawVectorActor()`도 context 깊이 상태를 따르며, actor options의 명시값이 우선합니다. 렌더러는 물체를 정렬하지 않습니다. 병종·메시별 제출 순서와 투명 물체의 painter order는 호출자가 소유합니다.
 
-깊이 검사나 기록을 켜면 활성 framebuffer에 깊이 attachment가 필요합니다. 기본 canvas는 `new WebGLDevice(canvas, { depth: true })`로 만듭니다. 현재 render target은 깊이 attachment가 없으므로 깊이를 요청한 stream draw는 오류입니다. `beginGroup(opacity < 1)`도 깊이 검사·기록을 먼저 꺼야 하며, 불투명 direct group은 기존 깊이 상태를 유지합니다. depth-write stream은 최종 alpha가 0인 fragment를 버려 투명한 이미지 여백이 뒤 물체를 가리지 않게 합니다. 부분 투명도는 여전히 색 합성 순서가 필요하므로 보통 깊이 기록을 끄고 뒤에서 앞으로 제출합니다.
+깊이 검사나 기록을 켜면 활성 framebuffer에 깊이 attachment가 필요합니다. 기본 canvas는 `new WebGLDevice(canvas, { depth: true })`로 만듭니다. 오프스크린은 createRenderTarget(width, height, { depth: true }) 또는 PostProcess2D의 depth: true를 사용하며, 바인딩 후 호출자가 clear({ depth: 1 })로 초기화합니다. depth를 선택하지 않은 기존 타깃에서 깊이를 요청하면 오류입니다. activeDepthAvailable은 현재 바인딩의 실제 capability이고 depthAvailable은 기본 framebuffer의 capability입니다. `beginGroup(opacity < 1)`도 깊이 검사·기록을 먼저 꺼야 하며, 불투명 direct group은 기존 깊이 상태를 유지합니다. depth-write stream은 최종 alpha가 0인 fragment를 버려 투명한 이미지 여백이 뒤 물체를 가리지 않게 합니다. 부분 투명도는 여전히 색 합성 순서가 필요하므로 보통 깊이 기록을 끄고 뒤에서 앞으로 제출합니다.
+
+### 표면별 실제 깊이 (SurfaceDepthRenderer)
+
+물체 중심 한 값으로 표현하기 어려운 2.5D 지형의 색상과 실제 렌더 표면 깊이를 함께 그립니다. 게임은 동일 원본 기하에서 카메라 투영과 깊이를 계산하고, 화면에 보이는 표면의 색상/깊이 texel을 짝짓습니다. 물리·월드 정렬은 GameKit이 만들지 않습니다.
+
+- 로딩 중 SurfaceDepthRenderer(device, {capacityVertices})를 생성합니다(3의 배수). 색은 기존 premultiplied image texture array, 깊이는 contentKind:'data' array입니다. SurfaceDepthRenderer.encodeDepth(windowDepth, Uint8Array, offset)는 [0,1] 깊이를 RGB24에 넣고 alpha255로 실제 표면임을 표시합니다. alpha255만 유효하며 alpha0은 표면 없음. 나머지 alpha 값은 유효하지 않습니다. 기존 물체의 clip-space depth [-1,1]는 (depth+1)/2와 같은 좌표계입니다. 깊이 texel은 정확히 한 texel을 조회(선형 보간하지 않음)합니다. RGB24 정수는 모든 코드가 Float32에서 정확히 표현되며, 같은 정수 코드를 명시적으로 기록하는 depth-aware BlobShadowBatch와 동일 값의 경우 lequal로 통과합니다. 공간 표본 위치는 별개로 일치시켜야 합니다. 기존 고정 기능 clip depth 렌더러와 함께 사용할 때는 기본 GL depthRange [0,1]이 같은 좌표 계약이며, 명시적 gl_FragDepth는 depthRange를 다시 적용하지 않습니다.
+- 표면/그림자 같은 표면과 표본을 공유해야 할 경우 draw({sample:{transform:[sx,sy,bx,by],bounds:[left,bottom,right,top],layer}})을 사용합니다. gl_FragCoord.xy (활성 framebuffer 실제 픽셀 중심, 좌하단 원점)에 transform을 적용한 후 floor로 정수 texel을 선택합니다. bounds는 실제 atlas 영역의 반개구간이며 영역 외 및 alpha255가 아닌 표본은 discard합니다. 같은 Float32 transform/반개구간/레이어를 그림자의 실제 receiver에 전달하면 렌더링 보간에 의존하지 않고 동일 texel/code를 사용합니다. 화면 CSS 좌표나 캔버스 해상도 대신 실제 framebuffer/viewport 기준 변환은 호출자의 책임입니다. 고정 소수점 깊이와 별도로 소스 표면의 색 UV는 기존 방식 그대로입니다. 단일 draw의 sample.layer는 제출한 모든 depth layer와 같아야 합니다.
+- draw({vertices, projection, colorTexture, depthTexture, pass, opacity=1, aperture=null, stencil=false})의 vertices는 Float32Array의 삼각형 (x,y,colorU,colorV,depthU,depthV,colorLayer,depthLayer) 8개 값/정점입니다. UV는 [0,1], 삼각형 내 각 texture layer 동일. atlas padding, color/depth UV 대응 및 투영은 호출자 소유입니다.
+- pass:'opaque'는 실제 최종 alpha=1인 픽셀만 depth test/write합니다. pass:'translucent'는 0보다 크고 1 미만인 나머지만 depth test, no write로 그립니다. 합집합은 중복 없이 유효 alpha 픽셀입니다. 다른 renderer의 대기 command를 먼저 flush하고, 불투명 월드 후 투명 표면을 뒤에서 앞으로 제출합니다. 반투명 fragment에는 깊이를 기록하지 않으므로 두 불투명 배치의 제출 순서를 바꾸어도 깊이 관계가 바뀌지 않습니다(동일 깊이 lequal 동률은 제출 순서 책임).
+- aperture는 선택적 {x,y,radiusX,radiusY,depth,opacity}입니다. 정점 x,y 입력 좌표계(affine projection)의 타원 안이며 표면 windowDepth가 전달한 깊이보다 가까운 경우에만 alpha를 곱합니다. 실제 어떤 전경 표면이 로컬 actor를 가리는지는 게임이 선별하며, 깊이 검사/기록을 생략하거나 actor를 x-ray 하지 않습니다. 양 pass의 조건과 동일한 자원/입력을 사용해야 합니다.
+- 표면 renderer는 기존 vector/sprite shader를 바꾸지 않으며, 미사용 시 파이프라인·텍스처·draw 추가 없음. 호환 배열과 pass마다 하나의 batch(최대 용량은 명시적)입니다. 버퍼·shader를 미리 준비하고 프레임마다 packed vertex만 전달합니다. depth map은 RGBA8 4B/texel, 활성 깊이 타깃은 추가 4B/픽셀입니다(실제 드라이버 비용 별도 실측). 호출자가 texture arrays를 해제하고 renderer.dispose()는 자체 shader/버퍼를 해제합니다.
 
 ## Mesh depth
 
@@ -743,7 +754,7 @@ if (device.beginFrame({ width: canvas.width, height: canvas.height })) {
 - blend: source-over(premultiplied ONE/ONE_MINUS_SRC_ALPHA), straight-alpha(SRC_ALPHA/ONE_MINUS_SRC_ALPHA, Rally 기존 출력 보존), copy, lighter, source-in, destination-in, false. shader output alpha 형식에 맞게 게임이 정합니다. straight-alpha는 alpha 채널도 같은 factor로 계산합니다.
 - depth: false 또는 `{func='lequal',write=true}`. func는 never/less/equal/lequal/greater/notequal/gequal/always. true depth가 없는 context에 요청하면 throw합니다.
 - stencil: false 또는 `{func='always',ref=0,mask=255,writeMask=255,fail='keep',zfail='keep',pass='keep'}`. func는 depth와 같은 enum; operation은 keep/zero/replace/increment/decrement/invert/increment-wrap/decrement-wrap. 각 draw는 state를 완전히 지정하므로 클립·silhouette·다음 color pass 사이에 숨은 상태 의존이 없습니다. stencil 없는 context에 요청하면 throw합니다.
-- `createRenderTarget(width,height,{filter='linear'})`: 검증된 RGBA8 color texture/FBO를 만들며 반환 handle은 `draw({textures:[target]})`에 사용할 수 있습니다. active frame에서 `bindRenderTarget(target)` / `unbindRenderTarget(target)`은 framebuffer와 viewport를 LIFO로 저장·복구합니다. target은 nesting, context loss/restore, disposal에 참여하고 현재 바인딩된 target을 sampler에 전달하면 throw합니다. target은 WebGL 2 color-only이며 depth/stencil attachment가 없습니다. `deleteRenderTarget`로 명시 해제합니다. `stats.gpuRenderTargetBytes`와 `renderTargetCount`는 현재 GPU 할당량을 나타냅니다.
+- `createRenderTarget(width,height,{format='rgba',filter='linear',depth=false,stencil=false})`: 검증된 RGBA8 color texture/FBO를 만들며 반환 handle은 `draw({textures:[target]})`에 사용할 수 있습니다. active frame에서 `bindRenderTarget(target)` / `unbindRenderTarget(target)`은 framebuffer와 viewport를 LIFO로 저장·복구합니다. target은 nesting, context loss/restore, disposal에 참여하고 현재 바인딩된 target을 sampler에 전달하면 throw합니다. 기본은 color-only이고 선택적으로 depth:true, stencil:true를 요청합니다. 깊이 단독은 DEPTH_COMPONENT24, 둘을 선택하면 단일 DEPTH24_STENCIL8입니다. bind는 자동 clear하지 않습니다. 생성·복구 후 실제 내용을 다시 그리기 전에 명시적으로 clear하세요. 불변 handle 크기 변경은 프레임 밖에서 새 타깃을 먼저 생성하고 성공하면 기존 타깃을 해제합니다. `deleteRenderTarget`로 명시 해제합니다. `stats.gpuRenderTargetBytes`는 깊이 또는 packed depth/stencil 4B/픽셀의 논리적 추정(드라이버 padding 미측정)을 포함하며 `renderTargetCount`는 현재 수량입니다.
 - cull/dither/scissor는 매 draw 꺼집니다. draw는 정렬·게임 loop·카메라·시뮬레이션 tick을 소유하지 않습니다.
 - `endFrame() → stats`, `dispose()`와 state ready/lost/failed/disposed, failure 문자열. context 복구에서 pipeline·texture handle identity를 보존하며 GPU 자원을 재생성합니다. **dynamic vertex buffer는 빈 상태로 복구하므로 게임이 다음 frame의 geometry를 다시 upload해야 합니다.** DOM source는 복구 때의 현재 pixels를 사용하므로 살아 있는 로딩 완료 source를 유지하세요.
 

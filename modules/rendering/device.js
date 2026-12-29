@@ -284,6 +284,7 @@ export class WebGLDevice {
                 for (const RECORD of this.renderTargets.values()) {
                     RECORD.framebuffer = null;
                     RECORD.stencilBuffer = null;
+                    RECORD.depthBuffer = null;
                     if (
                         (RECORD.format === 'rgba32f' && !this.floatRenderTargetsSupported) ||
                         (RECORD.format === 'rgba16f' && !this.halfFloatRenderTargetsSupported)
@@ -437,6 +438,12 @@ export class WebGLDevice {
         if (this.state !== 'ready') {
             throw new Error(`WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ''}`);
         }
+    }
+    get activeDepthAvailable() {
+        if (!this.activeRenderTarget) {
+            return this.depthAvailable;
+        }
+        return this.renderTargets.get(this.activeRenderTarget)?.depth === true;
     }
     get activeStencilAvailable() {
         if (!this.stencilAvailable) {
@@ -1039,6 +1046,7 @@ export class WebGLDevice {
             PREVIOUS_RENDERBUFFER = GL.getParameter(GL.RENDERBUFFER_BINDING),
             FRAMEBUFFER_LOCAL = GL.createFramebuffer();
         let stencilBuffer = null;
+        let depthBuffer = null;
         if (!FRAMEBUFFER_LOCAL) {
             throw new Error('Render target framebuffer allocation failed');
         }
@@ -1055,7 +1063,25 @@ export class WebGLDevice {
             } else {
                 GL.framebufferTexture2D(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0, GL.TEXTURE_2D, record.gpu, 0);
             }
-            if (record.stencil) {
+            if (record.depth) {
+                depthBuffer = GL.createRenderbuffer();
+                if (!depthBuffer) {
+                    throw new Error('Render target depth allocation failed');
+                }
+                GL.bindRenderbuffer(GL.RENDERBUFFER, depthBuffer);
+                GL.renderbufferStorage(
+                    GL.RENDERBUFFER,
+                    record.stencil ? GL.DEPTH24_STENCIL8 : GL.DEPTH_COMPONENT24,
+                    record.width,
+                    record.height,
+                );
+                GL.framebufferRenderbuffer(
+                    GL.FRAMEBUFFER,
+                    record.stencil ? GL.DEPTH_STENCIL_ATTACHMENT : GL.DEPTH_ATTACHMENT,
+                    GL.RENDERBUFFER,
+                    depthBuffer,
+                );
+            } else if (record.stencil) {
                 stencilBuffer = GL.createRenderbuffer();
                 if (!stencilBuffer) {
                     throw new Error('Render target stencil allocation failed');
@@ -1070,10 +1096,14 @@ export class WebGLDevice {
             }
             record.framebuffer = FRAMEBUFFER_LOCAL;
             record.stencilBuffer = stencilBuffer;
+            record.depthBuffer = depthBuffer;
         } catch (error) {
             GL.deleteFramebuffer(FRAMEBUFFER_LOCAL);
             if (stencilBuffer) {
                 GL.deleteRenderbuffer(stencilBuffer);
+            }
+            if (depthBuffer) {
+                GL.deleteRenderbuffer(depthBuffer);
             }
             throw error;
         } finally {
@@ -1081,8 +1111,14 @@ export class WebGLDevice {
             GL.bindRenderbuffer(GL.RENDERBUFFER, PREVIOUS_RENDERBUFFER);
         }
     }
+    _renderTargetBytes(record) {
+        // Logical attachment allocation: 24-bit depth commonly occupies four
+        // bytes (packed depth/stencil occupies exactly four); actual driver
+        // padding is not observable. Keep old color and stencil estimates.
+        return this._textureBytes(record) + record.width * record.height * (record.depth ? 4 : record.stencil ? 1 : 0);
+    }
     /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
-    createRenderTarget(width, height, { format = 'rgba', filter, stencil = false } = {}) {
+    createRenderTarget(width, height, { format = 'rgba', filter, stencil = false, depth = false } = {}) {
         this._ready();
         Device.integer(width, 'render target width', 1, this.maxTextureSize);
         Device.integer(height, 'render target height', 1, this.maxTextureSize);
@@ -1092,6 +1128,9 @@ export class WebGLDevice {
         }
         if (typeof stencil !== 'boolean') {
             throw new TypeError('stencil must be boolean');
+        }
+        if (typeof depth !== 'boolean') {
+            throw new TypeError('depth must be boolean');
         }
         if (stencil && !this.stencilAvailable) {
             throw new Error('Context has no stencil buffer');
@@ -1114,9 +1153,11 @@ export class WebGLDevice {
             source: null,
             filter,
             stencil,
+            depth,
             gpu: null,
             framebuffer: null,
             stencilBuffer: null,
+            depthBuffer: null,
             available: true,
         };
         this._texture(RECORD);
@@ -1131,13 +1172,14 @@ export class WebGLDevice {
             width,
             height,
             stencil,
+            ...(depth ? { depth: true } : {}),
         });
         this.textures.set(HANDLE, RECORD);
         this.renderTargets.set(HANDLE, RECORD);
         this.stats.textureCount = this.textures.size;
         this.stats.renderTargetCount = this.renderTargets.size;
         this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-        this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
+        this.stats.gpuRenderTargetBytes += this._renderTargetBytes(RECORD);
         return HANDLE;
     }
     /**
@@ -1276,14 +1318,16 @@ export class WebGLDevice {
         if (RECORD.stencilBuffer) {
             this.gl.deleteRenderbuffer(RECORD.stencilBuffer);
         }
+        if (RECORD.depthBuffer) {
+            this.gl.deleteRenderbuffer(RECORD.depthBuffer);
+        }
         this.gl.deleteTexture(RECORD.gpu);
         this.renderTargets.delete(handle);
         this.textures.delete(handle);
         this.stats.textureCount = this.textures.size;
         this.stats.renderTargetCount = this.renderTargets.size;
         this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
-        this.stats.gpuRenderTargetBytes -=
-            this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+        this.stats.gpuRenderTargetBytes -= this._renderTargetBytes(RECORD);
         return true;
     }
     createTexture(source, { format = 'rgba', premultiplied = false, filter = 'linear' } = {}) {
@@ -1481,8 +1525,9 @@ export class WebGLDevice {
             this.deleteTexture(atlas.texture);
         }
     }
-    isTextureArray(handle) {
-        return this._handle(this.textures, handle, 'texture').target === 'array';
+    isTextureArray(handle, contentKind = null) {
+        const RECORD = this._handle(this.textures, handle, 'texture');
+        return RECORD.target === 'array' && (contentKind === null || RECORD.contentKind === contentKind);
     }
     /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
     createDataTexture(width, height, { data = null } = {}) {
@@ -1864,7 +1909,7 @@ export class WebGLDevice {
         if (HAS_DEPTH && (typeof DEPTH_TEST !== 'boolean' || typeof DEPTH_WRITE !== 'boolean')) {
             throw new TypeError('depth.test and depth.write must be booleans');
         }
-        if ((DEPTH_TEST || DEPTH_WRITE) && (this.activeRenderTarget || !this.depthAvailable)) {
+        if ((DEPTH_TEST || DEPTH_WRITE) && !this.activeDepthAvailable) {
             throw new Error('The active framebuffer has no depth attachment');
         }
         if (stencil && !this.activeStencilAvailable) {
@@ -2057,6 +2102,9 @@ export class WebGLDevice {
             GL.deleteFramebuffer(R.framebuffer);
             if (R.stencilBuffer) {
                 GL.deleteRenderbuffer(R.stencilBuffer);
+            }
+            if (R.depthBuffer) {
+                GL.deleteRenderbuffer(R.depthBuffer);
             }
         }
         for (const R of this.textures.values()) {

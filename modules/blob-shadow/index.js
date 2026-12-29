@@ -1,3 +1,5 @@
+import { DepthCode, DEPTH_CODE_MAX, DEPTH_SAMPLE_GLSL, DepthSample } from '../rendering/depth-code.js';
+
 // BlobShadow: 비PBR 게임용 부드러운 타원 접지 그림자 (표현 전용).
 //
 // 경계 (재사용 전제, Phase 5 구조 결정):
@@ -171,6 +173,9 @@ const MIN_VISIBLE_ALPHA = 0.004;
 
 // 인스턴스 배치: a_shadow(center.xy, radii.xy) + a_tint(rgb, alpha) + a_soft.
 const INSTANCE_FLOATS = 9;
+const DEPTH_INSTANCE_FLOATS = 13;
+const DEPTH_READ = Object.freeze({ test: true, write: false, func: 'lequal' });
+const RECEIVER_READ = Object.freeze({ test: true, write: false, func: 'equal' });
 const QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
 const VERTEX = `#version 300 es
 precision highp float;
@@ -218,10 +223,31 @@ void main() {
  * 바닥 패스로 그리면 후처리 톤매핑을 함께 받는다.
  */
 export class BlobShadowBatch {
-    constructor(device, { capacity, preset = null, color = [0.012, 0.014, 0.035] } = {}) {
+    constructor(
+        device,
+        {
+            capacity,
+            preset = null,
+            color = [0.012, 0.014, 0.035],
+            depthAware = false,
+            receiverTexture = null,
+            receiverOnly = false,
+        } = {},
+    ) {
         if (!device?.createPipeline || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
         }
+        if (typeof depthAware !== 'boolean') {
+            throw new TypeError('depthAware must be boolean');
+        }
+        if (receiverTexture !== null && (!depthAware || !device.isTextureArray(receiverTexture, 'data'))) {
+            throw new TypeError('Mapped shadow requires a raw receiver depth array');
+        }
+        if (typeof receiverOnly !== 'boolean' || (receiverOnly && receiverTexture === null)) {
+            throw new TypeError('receiverOnly requires a mapped depth texture');
+        }
+        this.receiverTexture = receiverTexture;
+        this.receiverOnly = receiverOnly;
         const LIMIT = capacity ?? preset?.shadowLimit ?? 256;
         if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
             throw new RangeError('capacity must be a positive integer');
@@ -229,7 +255,10 @@ export class BlobShadowBatch {
         this.device = device;
         this.capacity = LIMIT;
         this.color = BlobShadow.color(color, 'color').slice();
-        this._data = new Float32Array(LIMIT * INSTANCE_FLOATS);
+        this.depthAware = depthAware;
+        this._stride = depthAware ? DEPTH_INSTANCE_FLOATS + (receiverTexture !== null ? 9 : 0) : INSTANCE_FLOATS;
+        this._data = new Float32Array(LIMIT * this._stride);
+        this._depthScratch = depthAware ? new Float64Array(3) : null;
         this._count = 0;
         this._dropped = 0;
         this._drawn = 0;
@@ -241,17 +270,67 @@ export class BlobShadowBatch {
             device.uploadVertices(this._quadBuffer, QUAD);
             this._instanceBuffer = device.createVertexBuffer({ capacityBytes: this._data.byteLength });
             this._pipeline = device.createPipeline({
-                vertex: VERTEX,
-                fragment: FRAGMENT,
+                vertex: depthAware
+                    ? (receiverTexture === null
+                          ? VERTEX
+                          : VERTEX.replace(
+                                'in float a_soft;',
+                                'in float a_soft;\nin vec4 a_receiverTransform;\nin vec4 a_receiverBounds;\nin float a_receiverLayer;\nflat out vec4 v_receiverTransform;\nflat out vec4 v_receiverBounds;\nflat out float v_receiverLayer;',
+                            ).replace(
+                                'v_local = a_corner;',
+                                'v_local = a_corner; v_receiverTransform=a_receiverTransform; v_receiverBounds=a_receiverBounds; v_receiverLayer=a_receiverLayer;',
+                            )
+                      )
+                          .replace(
+                              'in float a_soft;',
+                              'in float a_soft;\nin vec4 a_depthPlane;\nflat out vec4 v_depthPlane;\nflat out vec2 v_radii;',
+                          )
+                          .replace(
+                              'v_local = a_corner;',
+                              'v_local = a_corner; v_depthPlane = a_depthPlane; v_radii = a_shadow.zw;',
+                          )
+                    : VERTEX,
+                fragment: depthAware
+                    ? (receiverTexture === null
+                          ? FRAGMENT
+                          : FRAGMENT.replace(
+                                'out vec4 fragColor;',
+                                'uniform highp sampler2DArray u_receiver;\nflat in vec4 v_receiverTransform;\nflat in vec4 v_receiverBounds;\nflat in float v_receiverLayer;\nout vec4 fragColor;\n' +
+                                    DEPTH_SAMPLE_GLSL,
+                            )
+                      )
+                          .replace(
+                              'out vec4 fragColor;',
+                              'flat in vec4 v_depthPlane;\nflat in vec2 v_radii;\nout vec4 fragColor;',
+                          )
+                          .replace(
+                              'fragColor = vec4(v_tint.rgb * alpha, alpha);',
+                              `fragColor = vec4(v_tint.rgb * alpha, alpha);
+    // Integer codes agree exactly with the RGB24 surface decode. Avoid
+    // adding a half to a large Float32 integer (which can round to next code).
+    float rawOffset = v_depthPlane.y + dot(v_depthPlane.zw, v_local * v_radii);
+    float lo = floor(rawOffset);
+    float code = clamp(v_depthPlane.x + lo + float(rawOffset - lo >= 0.5), 0.0, ${DEPTH_CODE_MAX}.0);
+    gl_FragDepth = ${receiverTexture === null ? '' : 'v_receiverLayer>=0.0?receiverDepth(u_receiver,v_receiverTransform,v_receiverBounds,v_receiverLayer):'}code / ${DEPTH_CODE_MAX}.0;`,
+                          )
+                    : FRAGMENT,
                 stride: 8,
-                instanceStride: INSTANCE_FLOATS * 4,
+                instanceStride: this._stride * 4,
                 attributes: [
                     { name: 'a_corner', size: 2, offset: 0 },
                     { name: 'a_shadow', size: 4, offset: 0, source: 'instance' },
                     { name: 'a_tint', size: 4, offset: 16, source: 'instance' },
                     { name: 'a_soft', size: 1, offset: 32, source: 'instance' },
+                    ...(depthAware ? [{ name: 'a_depthPlane', size: 4, offset: 36, source: 'instance' }] : []),
+                    ...(receiverTexture !== null
+                        ? [
+                              { name: 'a_receiverTransform', size: 4, offset: 52, source: 'instance' },
+                              { name: 'a_receiverBounds', size: 4, offset: 68, source: 'instance' },
+                              { name: 'a_receiverLayer', size: 1, offset: 84, source: 'instance' },
+                          ]
+                        : []),
                 ],
-                uniforms: { u_view: 'matrix3fv' },
+                uniforms: { u_view: 'matrix3fv', ...(receiverTexture !== null ? { u_receiver: '1i' } : {}) },
             });
         } catch (error) {
             this.dispose();
@@ -273,7 +352,7 @@ export class BlobShadowBatch {
      * (false), 예산 초과는 dropped를 세고 false를 돌려준다.
      * color를 넘기면 이 그림자만 선형 [r,g,b]로 바꾼다.
      */
-    add(shadow, color = null) {
+    add(shadow, color = null, depthPlane = null, receiver = null) {
         this._assertUsable();
         if (!shadow?.visible) {
             return false;
@@ -283,7 +362,7 @@ export class BlobShadowBatch {
             return false;
         }
         const TINT = color === null ? this.color : BlobShadow.color(color, 'color');
-        const AT = this._count * INSTANCE_FLOATS;
+        const AT = this._count * this._stride;
         this._data[AT] = BlobShadow.finite(shadow.x, 'shadow.x');
         this._data[AT + 1] = BlobShadow.finite(shadow.y, 'shadow.y');
         this._data[AT + 2] = BlobShadow.nonNegative(shadow.radiusX, 'shadow.radiusX');
@@ -293,12 +372,61 @@ export class BlobShadowBatch {
         this._data[AT + 6] = TINT[2];
         this._data[AT + 7] = BlobShadow.clamp(BlobShadow.finite(shadow.alpha, 'shadow.alpha'), 0, 1);
         this._data[AT + 8] = BlobShadow.clamp(BlobShadow.finite(shadow.softness, 'shadow.softness'), 0, 1);
+        if (this.receiverOnly && receiver === null) {
+            throw new TypeError('Receiver-only shadow requires an actual mapped receiver');
+        }
+        if (receiver !== null) {
+            DepthSample.validate(receiver, this.receiverTexture);
+        }
+        if (this.receiverTexture !== null) {
+            this._data[AT + 21] = receiver?.layer ?? -1;
+            if (receiver !== null) {
+                this._data.set(receiver.transform, AT + 13);
+                this._data.set(receiver.bounds, AT + 17);
+            }
+        }
+        if (this.depthAware && receiver === null) {
+            if (!depthPlane || depthPlane.length !== 3) {
+                throw new TypeError('Depth-aware shadow requires [depth, slopeX, slopeY]');
+            }
+            const CENTER = BlobShadow.finite(depthPlane[0], 'shadow depth'),
+                SX = BlobShadow.finite(depthPlane[1], 'shadow depth slopeX'),
+                SY = BlobShadow.finite(depthPlane[2], 'shadow depth slopeY'),
+                SPAN = Math.abs(SX) * shadow.radiusX + Math.abs(SY) * shadow.radiusY;
+            if (CENTER - SPAN < -1 || CENTER + SPAN > 1) {
+                throw new RangeError('Shadow plane exceeds clip-space depth [-1,1]');
+            }
+            const RAW = DepthCode.rawFromClip(CENTER),
+                BASE = Math.floor(RAW);
+            this._data[AT + 9] = BASE;
+            this._data[AT + 10] = RAW - BASE;
+            this._data[AT + 11] = SX * DEPTH_CODE_MAX * 0.5;
+            this._data[AT + 12] = SY * DEPTH_CODE_MAX * 0.5;
+        } else if (!this.depthAware && depthPlane !== null) {
+            throw new Error('Construct a depth-aware shadow batch to supply a plane');
+        }
         this._count += 1;
         return true;
     }
     /** 액터 포즈를 바로 넣는 지름길. 옵션은 blobShadowInto와 같다. */
-    addActor(pose, color = null) {
-        return this.add(BlobShadow.blobShadowInto(pose, this._scratch), color);
+    addActor(pose, color = null, depthPlane = null, receiver = null) {
+        const SHADOW = BlobShadow.blobShadowInto(pose, this._scratch);
+        if (receiver !== null || !this.depthAware || depthPlane === null || !SHADOW.visible) {
+            return this.add(SHADOW, color, depthPlane, receiver);
+        }
+        if (depthPlane.length !== 3) {
+            throw new TypeError('Depth-aware shadow requires [depth, slopeX, slopeY]');
+        }
+        // The plane supplied for a pose is anchored at its true support point;
+        // light displacement shifts the drawn ellipse along that same plane.
+        const PLANE = this._depthScratch;
+        PLANE[1] = BlobShadow.finite(depthPlane[1], 'shadow depth slopeX');
+        PLANE[2] = BlobShadow.finite(depthPlane[2], 'shadow depth slopeY');
+        PLANE[0] =
+            BlobShadow.finite(depthPlane[0], 'shadow depth') +
+            PLANE[1] * (SHADOW.x - pose.x) +
+            PLANE[2] * (SHADOW.y - pose.y);
+        return this.add(SHADOW, color, PLANE);
     }
     /**
      * 활성 프레임 안에서 바닥 패스로 그린다. view는 월드→클립 mat3(열 우선
@@ -321,15 +449,17 @@ export class BlobShadowBatch {
             this.device.uploadVertices(this._quadBuffer, QUAD);
             this._restoreCount = RESTORES;
         }
-        this.device.uploadVertices(this._instanceBuffer, this._data.subarray(0, this._count * INSTANCE_FLOATS));
+        this.device.uploadVertices(this._instanceBuffer, this._data.subarray(0, this._count * this._stride));
         this.device.draw({
             pipeline: this._pipeline,
             buffer: this._quadBuffer,
             instanceBuffer: this._instanceBuffer,
             instances: this._count,
             count: 6,
-            uniforms: { u_view: view },
+            uniforms: { u_view: view, ...(this.receiverTexture !== null ? { u_receiver: 0 } : {}) },
+            ...(this.receiverTexture !== null ? { textures: [this.receiverTexture] } : {}),
             blend: 'source-over',
+            depth: this.receiverOnly ? RECEIVER_READ : this.depthAware ? DEPTH_READ : false,
         });
         this._drawn += this._count;
         return 1;
