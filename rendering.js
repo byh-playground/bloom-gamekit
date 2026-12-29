@@ -595,6 +595,7 @@ var WebGLDevice = class {
         for (const RECORD of this.renderTargets.values()) {
           RECORD.framebuffer = null;
           RECORD.stencilBuffer = null;
+          RECORD.depthBuffer = null;
           if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported || RECORD.format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
             RECORD.available = false;
             continue;
@@ -674,22 +675,22 @@ var WebGLDevice = class {
       if (LOCATION < 0) {
         continue;
       }
-      const IS_INSTANCE = ATTRIBUTE.source === "instance", SOURCE = IS_INSTANCE ? instances : buffer, STRIDE = IS_INSTANCE ? pipeline.instanceStride : pipeline.stride, DIVISOR = IS_INSTANCE ? 1 : 0, SLOT = SLOTS[LOCATION];
+      const IS_INSTANCE = ATTRIBUTE.source === "instance", SOURCE = IS_INSTANCE ? instances : buffer, STRIDE2 = IS_INSTANCE ? pipeline.instanceStride : pipeline.stride, DIVISOR = IS_INSTANCE ? 1 : 0, SLOT = SLOTS[LOCATION];
       SLOT.used = true;
       if (!SLOT.enabled) {
         GL.enableVertexAttribArray(LOCATION);
         SLOT.enabled = true;
         writes++;
       }
-      if (SLOT.buffer !== SOURCE.gpu || SLOT.size !== ATTRIBUTE.size || SLOT.stride !== STRIDE || SLOT.offset !== ATTRIBUTE.offset) {
+      if (SLOT.buffer !== SOURCE.gpu || SLOT.size !== ATTRIBUTE.size || SLOT.stride !== STRIDE2 || SLOT.offset !== ATTRIBUTE.offset) {
         if (boundBuffer !== SOURCE.gpu) {
           GL.bindBuffer(GL.ARRAY_BUFFER, SOURCE.gpu);
           boundBuffer = SOURCE.gpu;
         }
-        GL.vertexAttribPointer(LOCATION, ATTRIBUTE.size, GL.FLOAT, false, STRIDE, ATTRIBUTE.offset);
+        GL.vertexAttribPointer(LOCATION, ATTRIBUTE.size, GL.FLOAT, false, STRIDE2, ATTRIBUTE.offset);
         SLOT.buffer = SOURCE.gpu;
         SLOT.size = ATTRIBUTE.size;
-        SLOT.stride = STRIDE;
+        SLOT.stride = STRIDE2;
         SLOT.offset = ATTRIBUTE.offset;
         writes++;
       }
@@ -727,6 +728,12 @@ var WebGLDevice = class {
     if (this.state !== "ready") {
       throw new Error(`WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ""}`);
     }
+  }
+  get activeDepthAvailable() {
+    if (!this.activeRenderTarget) {
+      return this.depthAvailable;
+    }
+    return this.renderTargets.get(this.activeRenderTarget)?.depth === true;
   }
   get activeStencilAvailable() {
     if (!this.stencilAvailable) {
@@ -1263,6 +1270,7 @@ var WebGLDevice = class {
   _renderTarget(record) {
     const GL = this.gl, PREVIOUS = GL.getParameter(GL.FRAMEBUFFER_BINDING), PREVIOUS_RENDERBUFFER = GL.getParameter(GL.RENDERBUFFER_BINDING), FRAMEBUFFER_LOCAL = GL.createFramebuffer();
     let stencilBuffer = null;
+    let depthBuffer = null;
     if (!FRAMEBUFFER_LOCAL) {
       throw new Error("Render target framebuffer allocation failed");
     }
@@ -1279,7 +1287,25 @@ var WebGLDevice = class {
       } else {
         GL.framebufferTexture2D(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0, GL.TEXTURE_2D, record.gpu, 0);
       }
-      if (record.stencil) {
+      if (record.depth) {
+        depthBuffer = GL.createRenderbuffer();
+        if (!depthBuffer) {
+          throw new Error("Render target depth allocation failed");
+        }
+        GL.bindRenderbuffer(GL.RENDERBUFFER, depthBuffer);
+        GL.renderbufferStorage(
+          GL.RENDERBUFFER,
+          record.stencil ? GL.DEPTH24_STENCIL8 : GL.DEPTH_COMPONENT24,
+          record.width,
+          record.height
+        );
+        GL.framebufferRenderbuffer(
+          GL.FRAMEBUFFER,
+          record.stencil ? GL.DEPTH_STENCIL_ATTACHMENT : GL.DEPTH_ATTACHMENT,
+          GL.RENDERBUFFER,
+          depthBuffer
+        );
+      } else if (record.stencil) {
         stencilBuffer = GL.createRenderbuffer();
         if (!stencilBuffer) {
           throw new Error("Render target stencil allocation failed");
@@ -1294,10 +1320,14 @@ var WebGLDevice = class {
       }
       record.framebuffer = FRAMEBUFFER_LOCAL;
       record.stencilBuffer = stencilBuffer;
+      record.depthBuffer = depthBuffer;
     } catch (error) {
       GL.deleteFramebuffer(FRAMEBUFFER_LOCAL);
       if (stencilBuffer) {
         GL.deleteRenderbuffer(stencilBuffer);
+      }
+      if (depthBuffer) {
+        GL.deleteRenderbuffer(depthBuffer);
       }
       throw error;
     } finally {
@@ -1305,8 +1335,11 @@ var WebGLDevice = class {
       GL.bindRenderbuffer(GL.RENDERBUFFER, PREVIOUS_RENDERBUFFER);
     }
   }
+  _renderTargetBytes(record) {
+    return this._textureBytes(record) + record.width * record.height * (record.depth ? 4 : record.stencil ? 1 : 0);
+  }
   /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
-  createRenderTarget(width, height, { format = "rgba", filter, stencil = false } = {}) {
+  createRenderTarget(width, height, { format = "rgba", filter, stencil = false, depth = false } = {}) {
     this._ready();
     Device.integer(width, "render target width", 1, this.maxTextureSize);
     Device.integer(height, "render target height", 1, this.maxTextureSize);
@@ -1316,6 +1349,9 @@ var WebGLDevice = class {
     }
     if (typeof stencil !== "boolean") {
       throw new TypeError("stencil must be boolean");
+    }
+    if (typeof depth !== "boolean") {
+      throw new TypeError("depth must be boolean");
     }
     if (stencil && !this.stencilAvailable) {
       throw new Error("Context has no stencil buffer");
@@ -1338,9 +1374,11 @@ var WebGLDevice = class {
       source: null,
       filter,
       stencil,
+      depth,
       gpu: null,
       framebuffer: null,
       stencilBuffer: null,
+      depthBuffer: null,
       available: true
     };
     this._texture(RECORD);
@@ -1354,14 +1392,15 @@ var WebGLDevice = class {
     const HANDLE = Object.freeze({
       width,
       height,
-      stencil
+      stencil,
+      ...depth ? { depth: true } : {}
     });
     this.textures.set(HANDLE, RECORD);
     this.renderTargets.set(HANDLE, RECORD);
     this.stats.textureCount = this.textures.size;
     this.stats.renderTargetCount = this.renderTargets.size;
     this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-    this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
+    this.stats.gpuRenderTargetBytes += this._renderTargetBytes(RECORD);
     return HANDLE;
   }
   /**
@@ -1496,13 +1535,16 @@ var WebGLDevice = class {
     if (RECORD.stencilBuffer) {
       this.gl.deleteRenderbuffer(RECORD.stencilBuffer);
     }
+    if (RECORD.depthBuffer) {
+      this.gl.deleteRenderbuffer(RECORD.depthBuffer);
+    }
     this.gl.deleteTexture(RECORD.gpu);
     this.renderTargets.delete(handle);
     this.textures.delete(handle);
     this.stats.textureCount = this.textures.size;
     this.stats.renderTargetCount = this.renderTargets.size;
     this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
-    this.stats.gpuRenderTargetBytes -= this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+    this.stats.gpuRenderTargetBytes -= this._renderTargetBytes(RECORD);
     return true;
   }
   createTexture(source, { format = "rgba", premultiplied = false, filter = "linear" } = {}) {
@@ -1695,8 +1737,9 @@ var WebGLDevice = class {
       this.deleteTexture(atlas.texture);
     }
   }
-  isTextureArray(handle) {
-    return this._handle(this.textures, handle, "texture").target === "array";
+  isTextureArray(handle, contentKind = null) {
+    const RECORD = this._handle(this.textures, handle, "texture");
+    return RECORD.target === "array" && (contentKind === null || RECORD.contentKind === contentKind);
   }
   /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
   createDataTexture(width, height, { data = null } = {}) {
@@ -2059,7 +2102,7 @@ var WebGLDevice = class {
     if (HAS_DEPTH && (typeof DEPTH_TEST !== "boolean" || typeof DEPTH_WRITE !== "boolean")) {
       throw new TypeError("depth.test and depth.write must be booleans");
     }
-    if ((DEPTH_TEST || DEPTH_WRITE) && (this.activeRenderTarget || !this.depthAvailable)) {
+    if ((DEPTH_TEST || DEPTH_WRITE) && !this.activeDepthAvailable) {
       throw new Error("The active framebuffer has no depth attachment");
     }
     if (stencil && !this.activeStencilAvailable) {
@@ -2245,6 +2288,9 @@ var WebGLDevice = class {
       GL.deleteFramebuffer(R.framebuffer);
       if (R.stencilBuffer) {
         GL.deleteRenderbuffer(R.stencilBuffer);
+      }
+      if (R.depthBuffer) {
+        GL.deleteRenderbuffer(R.depthBuffer);
       }
     }
     for (const R of this.textures.values()) {
@@ -4035,7 +4081,7 @@ var VectorRenderer = class {
     }
   }
   _assertDepthTarget() {
-    if ((this._depthPolicy.test || this._depthPolicy.write) && (!this.device.depthAvailable || this.device.activeRenderTarget)) {
+    if ((this._depthPolicy.test || this._depthPolicy.write) && !this.device.activeDepthAvailable) {
       throw new Error("The active framebuffer has no depth attachment");
     }
   }
@@ -6638,10 +6684,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     if (!regions && !materials) {
       return vertices;
     }
-    const COUNT = vertices.length / 11, STRIDE = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
-    const PACKED = new Float32Array(COUNT * STRIDE);
+    const COUNT = vertices.length / 11, STRIDE2 = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
+    const PACKED = new Float32Array(COUNT * STRIDE2);
     for (let index = 0; index < COUNT; index++) {
-      const AT = index * STRIDE;
+      const AT = index * STRIDE2;
       PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT);
       let next = AT + 11;
       if (regions) {
@@ -12949,18 +12995,18 @@ var DataPng = class _DataPng {
     if (!ended || !CHUNKS.length) {
       throw new TypeError("Incomplete PNG data map");
     }
-    const STRIDE = width * channels;
-    const FILTERED = await _DataPng.inflate(CHUNKS, height * (STRIDE + 1));
+    const STRIDE2 = width * channels;
+    const FILTERED = await _DataPng.inflate(CHUNKS, height * (STRIDE2 + 1));
     const PIXELS = new Uint8Array(width * height * 4);
-    const ROW = new Uint8Array(STRIDE);
-    const PREVIOUS = new Uint8Array(STRIDE);
+    const ROW = new Uint8Array(STRIDE2);
+    const PREVIOUS = new Uint8Array(STRIDE2);
     for (let y = 0; y < height; y++) {
-      const OFFSET = y * (STRIDE + 1);
+      const OFFSET = y * (STRIDE2 + 1);
       const FILTER = FILTERED[OFFSET];
       if (FILTER > 4) {
         throw new TypeError("Invalid PNG row filter");
       }
-      for (let x = 0; x < STRIDE; x++) {
+      for (let x = 0; x < STRIDE2; x++) {
         const A = x >= channels ? ROW[x - channels] : 0;
         const B = PREVIOUS[x];
         const C = x >= channels ? PREVIOUS[x - channels] : 0;
@@ -14136,12 +14182,12 @@ var Pbr2DRenderer = class {
     if (!Number.isSafeInteger(materialCapacity) || materialCapacity < 0 || materialCapacity > device.maxTextureSize || materialCapacity > 0 && device.maxTextureSize < TABLE_TEXELS + (heightLighting ? 1 : 0)) {
       throw new RangeError("Invalid PBR material table capacity");
     }
-    const TABLE = materialCapacity > 0, POSE_OFFSET = TABLE ? TABLE_INSTANCE_FLOATS : INSTANCE_FLOATS, BASE_STRIDE = (POSE_OFFSET + (gpuPoses ? POSE_FLOATS : 0)) * 4, STREAM_RELIEF = heightLighting && !TABLE, STRIDE = BASE_STRIDE + (STREAM_RELIEF ? RELIEF_BYTES : 0), BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES2, STATIC_ATTRIBUTES = Pbr2dRenderer.reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF), ANIMATED_ATTRIBUTES = gpuPoses ? Pbr2dRenderer.reliefAttributes(
+    const TABLE = materialCapacity > 0, POSE_OFFSET = TABLE ? TABLE_INSTANCE_FLOATS : INSTANCE_FLOATS, BASE_STRIDE = (POSE_OFFSET + (gpuPoses ? POSE_FLOATS : 0)) * 4, STREAM_RELIEF = heightLighting && !TABLE, STRIDE2 = BASE_STRIDE + (STREAM_RELIEF ? RELIEF_BYTES : 0), BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES2, STATIC_ATTRIBUTES = Pbr2dRenderer.reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF), ANIMATED_ATTRIBUTES = gpuPoses ? Pbr2dRenderer.reliefAttributes(
       Pbr2dRenderer.poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4),
       BASE_STRIDE,
       STREAM_RELIEF
     ) : null;
-    if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
+    if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE2 > device.maxBufferBytes) {
       throw new RangeError("Invalid PBR instance capacity");
     }
     if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
@@ -14167,7 +14213,7 @@ var Pbr2DRenderer = class {
     this.worldPoseOffset = TABLE ? TABLE_INSTANCE_FLOATS : WORLD_STREAM_FLOATS;
     this.worldInstanceFloats = this.worldPoseOffset + (gpuPoses ? POSE_FLOATS : 0);
     this.reliefOffset = BASE_STRIDE / 4;
-    this.instanceFloats = STRIDE / 4;
+    this.instanceFloats = STRIDE2 / 4;
     const { colorLayers: COLOR_LAYERS, dataLayers: DATA_LAYERS, ...ATLAS_OPTIONS } = atlas;
     this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...ATLAS_OPTIONS };
     this.colorAtlasLayers = COLOR_LAYERS ?? this.atlasOptions.layers;
@@ -14249,7 +14295,7 @@ var Pbr2DRenderer = class {
           vertex: PBR2D_VERTEX(false, heightLighting && !UNLIT, TABLE, canvasComposite),
           fragment: FRAGMENT3,
           stride: 8,
-          instanceStride: STRIDE,
+          instanceStride: STRIDE2,
           attributes: STATIC_ATTRIBUTES,
           uniforms: Pbr2dRenderer.lightUniforms(
             Pbr2dRenderer.materialUniforms(
@@ -14271,7 +14317,7 @@ var Pbr2DRenderer = class {
             vertex: PBR2D_VERTEX(true, heightLighting && !UNLIT, TABLE, canvasComposite),
             fragment: FRAGMENT3,
             stride: 8,
-            instanceStride: STRIDE,
+            instanceStride: STRIDE2,
             attributes: ANIMATED_ATTRIBUTES,
             uniforms: Pbr2dRenderer.lightUniforms(
               Pbr2dRenderer.materialUniforms(
@@ -15323,17 +15369,22 @@ var PostProcess2D = class {
    * @param {object} options
    * @param {number} options.width Scene target width in pixels.
    * @param {number} options.height Scene target height in pixels.
+   * @param {boolean} [options.depth=false] Scene-only depth attachment; caller clears depth explicitly.
+   * @param {boolean} [options.stencil=false] Scene-only stencil attachment.
    * @param {boolean} [options.hdr=false] RGBA16F, 8B/pixel vs RGBA8 4B/pixel. 1080p: 15.82 vs 7.91MiB.
    * @param {number} [options.bloomScale=0] 0, 0.25 or 0.5; HDR only. Allocates two scaled RGBA16F targets.
    * PERF: at 1080p quarter resolution costs 1.98MiB, half resolution 7.91MiB (both targets together).
    * All shaders, buffers and targets are created here, outside gameplay. Changing settings never recompiles.
    */
-  constructor(device, { width, height, hdr = false, bloomScale = 0 } = {}) {
+  constructor(device, { width, height, hdr = false, bloomScale = 0, depth = false, stencil = false } = {}) {
     if (!device?.createRenderTarget || device.state !== "ready" || device.active) {
       throw new TypeError("A ready WebGLDevice outside a frame is required");
     }
     if (typeof hdr !== "boolean" || ![0, 0.25, 0.5].includes(bloomScale) || bloomScale > 0 && !hdr) {
       throw new RangeError("Bloom requires HDR and scale 0.25 or 0.5; use 0 to disable");
+    }
+    if (typeof depth !== "boolean" || typeof stencil !== "boolean") {
+      throw new TypeError("depth and stencil must be boolean");
     }
     if (hdr && !device.halfFloatRenderTargetsSupported) {
       throw new Error("HDR requires RGBA16F render target support");
@@ -15351,7 +15402,11 @@ var PostProcess2D = class {
     this.pipelines = [];
     this.disposed = false;
     try {
-      this.target = device.createRenderTarget(width, height, { format: hdr ? "rgba16f" : "rgba" });
+      this.target = device.createRenderTarget(width, height, {
+        format: hdr ? "rgba16f" : "rgba",
+        depth,
+        stencil
+      });
       this.buffer = device.createVertexBuffer({ capacityBytes: QUAD.byteLength });
       device.uploadVertices(this.buffer, QUAD);
       this.texel = [1 / width, 1 / height];
@@ -15680,6 +15735,282 @@ var VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
   })
 });
 var MAX_HIGH_BACKING_PIXELS = 25e5;
+
+// modules/rendering/depth-code.js
+var DEPTH_CODE_MAX = 16777215;
+var DepthCode = class _DepthCode {
+  static fromWindow(depth) {
+    if (!Number.isFinite(depth) || depth < 0 || depth > 1) {
+      throw new RangeError("Window depth must be in [0,1]");
+    }
+    return Math.round(depth * DEPTH_CODE_MAX);
+  }
+  static rawFromClip(depth) {
+    if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
+      throw new RangeError("Clip depth must be in [-1,1]");
+    }
+    return (depth + 1) / 2 * DEPTH_CODE_MAX;
+  }
+  static fromClip(depth) {
+    return Math.round(_DepthCode.rawFromClip(depth));
+  }
+};
+var DEPTH_SAMPLE_GLSL = `float receiverDepth(highp sampler2DArray source, vec4 transform, vec4 bounds, float layer) {
+    vec2 samplePoint = floor(gl_FragCoord.xy * transform.xy + transform.zw);
+    if (!all(greaterThanEqual(samplePoint, bounds.xy)) || !all(lessThan(samplePoint, bounds.zw))) discard;
+    ivec2 cell = ivec2(samplePoint);
+    vec4 packedSample = texelFetch(source, ivec3(cell,int(layer)), 0);
+    if (packedSample.a < 1.0) discard;
+    return dot(floor(packedSample.rgb*255.0+0.5),vec3(65536.0,256.0,1.0)) / 16777215.0;
+}`;
+var DepthSample = class {
+  static validate(sample, texture) {
+    if (!sample || !texture || sample.transform?.length !== 4 || sample.bounds?.length !== 4 || Math.fround(sample.transform[0]) === 0 || Math.fround(sample.transform[1]) === 0 || sample.bounds[0] < 0 || sample.bounds[1] < 0 || sample.bounds[2] > texture.width || sample.bounds[3] > texture.height || sample.bounds[0] >= sample.bounds[2] || sample.bounds[1] >= sample.bounds[3] || !Number.isInteger(sample.layer) || sample.layer < 0 || sample.layer >= texture.layers) {
+      throw new RangeError("Invalid framebuffer depth sample region");
+    }
+    for (let i = 0; i < 4; i++) {
+      if (!Number.isFinite(Math.fround(sample.transform[i])) || !Number.isSafeInteger(sample.bounds[i])) {
+        throw new RangeError("Invalid framebuffer depth sample coordinate");
+      }
+    }
+  }
+};
+
+// modules/rendering/surface-depth-renderer.js
+var SURFACE_VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_position;
+in vec2 a_colorUV;
+in vec2 a_depthUV;
+in vec2 a_layers;
+uniform mat3 u_projection;
+out highp vec2 v_position;
+out highp vec2 v_colorUV;
+out highp vec2 v_depthUV;
+flat out highp vec2 v_layers;
+void main(){
+    vec3 p=u_projection*vec3(a_position,1.0);
+    gl_Position=vec4(p.xy,0.0,1.0);
+    v_position=a_position;v_colorUV=a_colorUV;v_depthUV=a_depthUV;v_layers=a_layers;
+}`;
+var SURFACE_FRAGMENT = `#version 300 es
+precision highp float;
+uniform highp sampler2DArray u_color;
+uniform highp sampler2DArray u_depth;
+uniform float u_opacity;
+uniform int u_opaque;
+uniform vec4 u_aperture;
+uniform vec2 u_cut;
+uniform vec4 u_sampleTransform;
+uniform vec4 u_sampleBounds;
+uniform int u_mapped;
+in highp vec2 v_position;
+in highp vec2 v_colorUV;
+in highp vec2 v_depthUV;
+flat in highp vec2 v_layers;
+out vec4 fragColor;
+${DEPTH_SAMPLE_GLSL}
+void main(){
+    ivec3 size=textureSize(u_depth,0);
+    ivec2 cell=clamp(ivec2(floor(v_depthUV*vec2(size.xy))),ivec2(0),size.xy-1);
+    float depth;
+    if(u_mapped==1) depth=receiverDepth(u_depth,u_sampleTransform,u_sampleBounds,v_layers.y);
+    else {
+      vec4 packedDepth=texelFetch(u_depth,ivec3(cell,int(v_layers.y)),0);
+      if(packedDepth.a<1.0)discard;
+      vec3 bytes=floor(packedDepth.rgb*255.0+0.5);
+      depth=dot(bytes,vec3(65536.0,256.0,1.0))/${DEPTH_CODE_MAX}.0;
+    }
+    float opacity=u_opacity;
+    if(u_cut.y<1.0&&depth<u_cut.x){
+        vec2 delta=(v_position-u_aperture.xy)/u_aperture.zw;
+        if(dot(delta,delta)<1.0)opacity*=u_cut.y;
+    }
+    vec4 ink=texture(u_color,vec3(v_colorUV,v_layers.x))*opacity;
+    if(ink.a<=0.0)discard;
+    bool opaque=ink.a>=1.0;
+    if(opaque!=(u_opaque==1))discard;
+    gl_FragDepth=depth;
+    fragColor=ink;
+}`;
+var STRIDE = 8;
+var OPAQUE_DEPTH = Object.freeze({ test: true, write: true, func: "lequal" });
+var TRANSLUCENT_DEPTH = Object.freeze({ test: true, write: false, func: "lequal" });
+var SurfaceDepthRenderer = class {
+  constructor(device, { capacityVertices } = {}) {
+    if (!device || device.state !== "ready" || device.active || device.maxTextures < 2) {
+      throw new TypeError("A ready device with two texture units outside a frame is required");
+    }
+    if (!Number.isSafeInteger(capacityVertices) || capacityVertices < 3 || capacityVertices % 3 !== 0) {
+      throw new RangeError("capacityVertices must be a positive multiple of three");
+    }
+    this.device = device;
+    this.capacityVertices = capacityVertices;
+    this.pipeline = null;
+    this.buffer = null;
+    this.disposed = false;
+    try {
+      this.pipeline = device.createPipeline({
+        vertex: SURFACE_VERTEX,
+        fragment: SURFACE_FRAGMENT,
+        stride: STRIDE * 4,
+        attributes: [
+          { name: "a_position", size: 2, offset: 0 },
+          { name: "a_colorUV", size: 2, offset: 8 },
+          { name: "a_depthUV", size: 2, offset: 16 },
+          { name: "a_layers", size: 2, offset: 24 }
+        ],
+        uniforms: {
+          u_projection: "matrix3fv",
+          u_color: "1i",
+          u_depth: "1i",
+          u_opacity: "1f",
+          u_opaque: "1i",
+          u_aperture: "4fv",
+          u_cut: "2fv",
+          u_sampleTransform: "4fv",
+          u_sampleBounds: "4fv",
+          u_mapped: "1i"
+        }
+      });
+      this.buffer = device.createVertexBuffer({ capacityBytes: capacityVertices * STRIDE * 4 });
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+    this.textures = [];
+    this.uniforms = {
+      u_projection: null,
+      u_color: 0,
+      u_depth: 1,
+      u_opacity: 1,
+      u_opaque: 1,
+      u_aperture: new Float32Array([0, 0, 1, 1]),
+      u_cut: new Float32Array([0, 1]),
+      u_sampleTransform: new Float32Array(4),
+      u_sampleBounds: new Float32Array(4),
+      u_mapped: 0
+    };
+    this.command = {
+      pipeline: this.pipeline,
+      buffer: this.buffer,
+      count: 0,
+      uniforms: this.uniforms,
+      textures: this.textures,
+      blend: "source-over",
+      depth: OPAQUE_DEPTH,
+      stencil: false
+    };
+  }
+  /** Encodes one valid normalized window depth [0,1] to four RGBA bytes. */
+  static encodeDepth(depth, out, offset = 0) {
+    if (!Number.isFinite(depth) || depth < 0 || depth > 1 || !(out instanceof Uint8Array) || !Number.isSafeInteger(offset) || offset < 0 || offset + 4 > out.length) {
+      throw new RangeError("Depth encoding requires [0,1] and four available Uint8 bytes");
+    }
+    const N = DepthCode.fromWindow(depth);
+    out[offset] = N >>> 16;
+    out[offset + 1] = N >>> 8 & 255;
+    out[offset + 2] = N & 255;
+    out[offset + 3] = 255;
+  }
+  /** Draw one compatible triangle batch; flush other renderer owners first. */
+  draw({
+    vertices,
+    projection,
+    colorTexture,
+    depthTexture,
+    pass = "opaque",
+    opacity = 1,
+    aperture = null,
+    stencil = false,
+    sample = null
+  } = {}) {
+    const DEVICE = this.device;
+    if (this.disposed || DEVICE.state !== "ready" || !DEVICE.active || !DEVICE.activeDepthAvailable) {
+      throw new Error("Surface depth requires a live active depth-capable framebuffer");
+    }
+    if (!(vertices instanceof Float32Array) || vertices.length % (STRIDE * 3) !== 0 || vertices.length / STRIDE > this.capacityVertices) {
+      throw new RangeError("Surface triangles exceed the prepared Float32 vertex capacity");
+    }
+    if (!projection || projection.length !== 9 || !Array.from(projection).every(Number.isFinite)) {
+      throw new TypeError("Surface projection must contain nine finite values");
+    }
+    if (colorTexture === depthTexture || !DEVICE.isTextureArray(colorTexture, "image") || !DEVICE.isTextureArray(depthTexture, "data")) {
+      throw new TypeError("Separate image and raw data texture arrays are required");
+    }
+    if (pass !== "opaque" && pass !== "translucent" || !Number.isFinite(opacity) || opacity < 0 || opacity > 1) {
+      throw new RangeError("Invalid surface alpha pass");
+    }
+    const U = this.uniforms;
+    U.u_mapped = Number(sample !== null);
+    if (sample !== null) {
+      DepthSample.validate(sample, depthTexture);
+      U.u_sampleTransform.set(sample.transform);
+      U.u_sampleBounds.set(sample.bounds);
+    }
+    U.u_cut[0] = 0;
+    U.u_cut[1] = 1;
+    if (aperture !== null) {
+      const { x: X, y: Y, radiusX: RX, radiusY: RY, depth: DEPTH, opacity: OPACITY } = aperture;
+      if (![X, Y, RX, RY, DEPTH, OPACITY].every(Number.isFinite) || RX <= 0 || RY <= 0 || DEPTH < 0 || DEPTH > 1 || OPACITY < 0 || OPACITY > 1) {
+        throw new RangeError("Invalid surface aperture");
+      }
+      U.u_aperture[0] = X;
+      U.u_aperture[1] = Y;
+      U.u_aperture[2] = RX;
+      U.u_aperture[3] = RY;
+      U.u_cut[0] = DEPTH;
+      U.u_cut[1] = OPACITY;
+    }
+    for (let at = 0; at < vertices.length; at += STRIDE) {
+      for (let j = 0; j < STRIDE; j++) {
+        if (!Number.isFinite(vertices[at + j])) {
+          throw new TypeError("Surface vertices must be finite");
+        }
+        if (j >= 2 && j < 6 && (vertices[at + j] < 0 || vertices[at + j] > 1)) {
+          throw new RangeError("Surface UV must be in [0,1]");
+        }
+      }
+      const COLOR = vertices[at + 6], DEPTH = vertices[at + 7], START = at - at % (STRIDE * 3);
+      if (!Number.isInteger(COLOR) || COLOR < 0 || COLOR >= colorTexture.layers || !Number.isInteger(DEPTH) || DEPTH < 0 || DEPTH >= depthTexture.layers || COLOR !== vertices[START + 6] || sample !== null && DEPTH !== sample.layer || DEPTH !== vertices[START + 7]) {
+        throw new RangeError("Each triangle requires a single valid color and depth layer");
+      }
+    }
+    if (!vertices.length) {
+      return;
+    }
+    DEVICE.uploadVertices(this.buffer, vertices);
+    U.u_projection = projection;
+    U.u_opacity = opacity;
+    U.u_opaque = Number(pass === "opaque");
+    this.textures.push(colorTexture, depthTexture);
+    this.command.count = vertices.length / STRIDE;
+    this.command.depth = pass === "opaque" ? OPAQUE_DEPTH : TRANSLUCENT_DEPTH;
+    this.command.stencil = stencil;
+    try {
+      DEVICE.draw(this.command);
+    } finally {
+      this.textures.length = 0;
+      U.u_projection = null;
+      this.command.stencil = false;
+    }
+  }
+  dispose() {
+    if (this.disposed) {
+      return;
+    }
+    if (this.device.active) {
+      throw new Error("Dispose surface renderer outside a frame");
+    }
+    if (this.pipeline) {
+      this.device.deletePipeline(this.pipeline);
+    }
+    if (this.buffer) {
+      this.device.deleteVertexBuffer(this.buffer);
+    }
+    this.disposed = true;
+  }
+};
 export {
   FontAssetLoader,
   GlyphAtlas,
@@ -15689,6 +16020,7 @@ export {
   PoseRenderer,
   PostProcess2D,
   PrimitivePainter,
+  SurfaceDepthRenderer,
   TextureAtlasArray,
   VECTOR_RENDERER_ATLAS_REGIONS,
   VISUAL_FLOOR_QUALITY_PRESETS,
