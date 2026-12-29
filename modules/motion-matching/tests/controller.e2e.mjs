@@ -1,6 +1,6 @@
 // Only the two published SDK entry points participate in this consumer.
 import { trainMotionController, tuneMotionDrive } from '../../../dist/motion-training.js';
-import { createMotionActor, createMotionController } from '../../../dist/motion-matching.js';
+import { createMotionActor, createMotionController, MotionTrack } from '../../../dist/motion-matching.js';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -133,5 +133,57 @@ for (const CLIP of BANK.clips) {
         assert.ok(error / 96 < 0.09);
     } finally {
         WORLD.free();
+    }
+}
+
+// A moving performer turns a full circle while reaching for a changing target.
+// Bake, JSON round-trip, play and seek the same take at two different event times.
+for (const SIGN of [-1, 1]) {
+    const FRAMES = Array.from({ length: 17 }, (_, i) => {
+        const ROT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (SIGN * Math.PI * i) / 8);
+        const X = 5 + i / 8,
+            Y = 1 + i / 16;
+        const BODY = (x, y, z) => [X + x, Y + y, z, ...ROT.toArray()];
+        return [...BODY(0, 0, 0), ...BODY(0, 0.5, 0), ...BODY(0, 1 - Math.abs(i - 6) / 4, 1), ...BODY(0, -1, -0.25)];
+    });
+    const BAKE = {
+        frames: FRAMES,
+        three: THREE,
+        root: 0,
+        torso: 1,
+        effector: 2,
+        support: 3,
+        halfSteps: 4,
+        filterRadius: 1,
+    };
+    const ROWS = MotionTrack.bake(BAKE);
+    // A marker on the descending path must override the observed apex.
+    const LATER = new MotionTrack(MotionTrack.bake({ ...BAKE, anchorFrame: 10 }));
+    assert.equal(LATER.sample(0.7, 0.7).rise, 0.625);
+    assert.equal(LATER.sample(0.7, 0.7).y, 0);
+    assert.throws(() => MotionTrack.bake({ ...BAKE, anchorFrame: 17 }), RangeError);
+    const TRACK = new MotionTrack(JSON.parse(JSON.stringify(ROWS)));
+    for (const CONTACT of [0.45, 0.7]) {
+        const PLAY = (phase) => {
+            const FRAME = TRACK.sample(phase, CONTACT);
+            const TARGET = new THREE.Vector3(1.25, 0.75, -0.1);
+            const WEIGHT = MotionTrack.weight(FRAME.progress, 0.5, 0.9, 1.05, 1.3);
+            MotionTrack.warpReach(TARGET, FRAME, 1 - WEIGHT, 0.8, FRAME.y, SIGN);
+            return {
+                target: TARGET.toArray(),
+                yaw: TRACK.blendYaw(phase, 0, FRAME.yaw, MotionTrack.weight(phase, 0, 0.1, 0.85, 1), 0.8),
+                frame: FRAME,
+            };
+        };
+        const TRACE = [0, CONTACT / 2, CONTACT, 0.8, 1].map(PLAY);
+        assert.deepEqual(TRACE[2].target, [1.25, 0.75, -0.1]);
+        assert.equal(TRACE[0].target[0], 0.8);
+        assert.equal(TRACE[2].frame.rise, 0.375);
+        assert.equal(TRACE[2].frame.supportX, -0.25);
+        assert.equal(TRACE[2].frame.y, 0.833);
+        assert.ok(Math.abs(TRACE[2].yaw - (SIGN * 6 * Math.PI) / 8) < 0.001);
+        assert.ok(SIGN * TRACE[3].yaw > Math.PI);
+        assert.equal(TRACE[4].yaw, SIGN * 2 * Math.PI);
+        assert.deepEqual(PLAY(CONTACT / 2), TRACE[1]);
     }
 }

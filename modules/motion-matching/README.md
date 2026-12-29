@@ -32,6 +32,42 @@ function tick() {
 
 선택형 `phaseLocked` 모델은 start에서 가장 가까운 목표를 고정합니다. 진행 중에는 목표와 자세 피드백을 신경망에 반영하지 않습니다. 물리 구동은 계속 실제 강체를 추적합니다. [학습 조건](../motion-training/README.md)을 확인하세요.
 
+### 접촉 시점에 맞춰 원본 궤적을 따라가기
+
+목표가 움직이는 동안 손이나 발이 원본 궤적만 따라가면 표적을 놓칠 수 있습니다. `MotionTrack`은 원본에서 선택한 프레임을 게임의 접촉 시점에 맞춥니다. 손이 닿는 순간에는 원래 IK 목표를 쓰고, 그 앞뒤 구간에서만 원본의 모양을 섞을 수 있습니다. [외부 소비 시나리오](./tests/controller.e2e.mjs)는 팔을 뻗으며 한 바퀴 도는 동작을 두 가지 접촉 시점으로 재생하고 이전 시점으로 되돌립니다.
+
+```js
+import { MotionTrack } from './motion-matching.js';
+import * as THREE from 'three';
+
+// 오프라인에서 7개 수치(x, y, z, qx, qy, qz, qw)씩 나열한 전신 자세를 변환합니다.
+const rows = MotionTrack.bake({
+    frames,
+    three: THREE,
+    root: 0,
+    torso: 1,
+    effector: 2,
+    support: 3,
+    halfSteps: 12,
+    filterRadius: 2,
+});
+
+// 게임에는 rows만 저장합니다. 재생기는 시간이나 이전 표본을 저장하지 않습니다.
+const track = new MotionTrack(rows);
+const sample = track.sample(phase, contact);
+const aim = MotionTrack.weight(sample.progress, 0.6, 0.9, 1.05, 1.3);
+const blend = MotionTrack.weight(phase, 0, 0.15, 0.8, 1);
+const yaw = track.blendYaw(phase, baseYaw, sample.yaw, blend, 0.75);
+MotionTrack.warpReach(target, sample, blend * (1 - aim), 1, rootHeight + sample.y, side);
+```
+
+- 입력은 Y축이 위, +X가 정면인 미터 단위의 전신 자세 3개 이상입니다. 네 인덱스는 기준 몸체, 몸통, 움직일 끝점, 지지 부위를 가리킵니다. 기준 프레임은 기본적으로 끝점의 월드 높이가 가장 큰 첫 프레임입니다. 실제 접촉이 최고점과 다르면 `anchorFrame`에 원본 프레임 번호(0부터 시작하는 정수)를 지정하세요. 기준 몸체에서 그때의 끝점으로 향하는 수평선을 +X에 맞춥니다.
+- `halfSteps`는 기준 프레임 전후 각각의 구간 수입니다. 예시에서는 25행을 만들며, 각 행은 원본의 가장 가까운 프레임에서 앞뒤 `filterRadius`개까지 평균해서 반올림합니다. 양끝에서는 존재하는 프레임만 사용합니다.
+- 행 순서는 회전이 이어지는 기준 몸체의 yaw, 몸통 기울기(밀리라디안), 기준 몸체에 대한 끝점과 지지 부위의 상대 위치 XYZ, 지지 부위 월드 높이, 최초 자세 대비 기준 몸체 상승량(밀리미터)입니다. 생성자가 행을 복사합니다.
+- `sample(phase, contact)`는 진행률 0~1에서 양 끝을 제외한 `contact`를 가운데 행에 맞추고 선형 보간합니다. `progress`는 `phase / contact`이므로 접촉 후에는 1을 넘습니다. `yaw`, `lean`은 라디안, `x/y/z`, `supportX/Y/Z`, `supportHeight`, `rise`는 미터입니다.
+- `weight(t, enter, full, release, exit)`는 진입부터 최대까지 부드럽게 증가하고 해제부터 종료까지 감소합니다. `blendYaw`의 마지막 인수는 완전한 한 바퀴를 보존할 때만 지정합니다. 그 시점이 지나면 최종 yaw의 부호를 따라 기준 각도에 한 바퀴를 더합니다.
+- `warpReach`는 전달한 `target`의 XYZ를 직접 갱신합니다. 목표는 순서대로 끝점 X × 거리 배율, 호출자가 정한 높이, 끝점 Z × 방향 부호(±1)입니다. 혼합량 0은 기존 목표, 1은 원본을 변형한 목표입니다. 표적 탐색과 접촉 판정은 게임에 남습니다.
+
 ### 기존 클립 API
 
 ```js
