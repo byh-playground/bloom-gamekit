@@ -289,3 +289,4 @@ export {
     fixedTickNeedAt,
     measureTickHeadroom,
 } from './multiplayer-status.js';
+export { ActionHints } from './action-hints.js';
