@@ -211,6 +211,88 @@ export async function exerciseSurfaceDepth(page) {
         };
         const INITIAL = FRAME();
         const REVERSED = FRAME(true);
+        // Actual local alpha mask target, physically offset within the active
+        // framebuffer. Zero/half/full coverage and outside the logical rect.
+        const MASK_SURFACE = new SURFACE_CLASS(DEVICE, { capacityVertices: 6, apertureMask: true }),
+            MASK_TARGET = DEVICE.createRenderTarget(20, 20),
+            MASK_COLOR = DEVICE.createTextureArray(1, 1, 1, { filter: 'nearest' }),
+            MASK_DEPTH = DEVICE.createTextureArray(1, 1, 1, { filter: 'nearest', contentKind: 'data' }),
+            MASK_Z = new Uint8Array(4);
+        SURFACE_CLASS.encodeDepth(0.25, MASK_Z);
+        DEVICE.updateTextureLayer(MASK_COLOR, 0, { width: 1, height: 1, data: Uint8Array.of(255, 0, 0, 255) });
+        DEVICE.updateTextureLayer(MASK_DEPTH, 0, { width: 1, height: 1, data: MASK_Z });
+        const MASK_FRAME = () => {
+            CTX.beginFrame({ width: 64, height: 64 });
+            DEVICE.bindRenderTarget(DEPTH_ONLY);
+            DEVICE.clear({ color: [0, 0, 0, 1], depth: 1 });
+            FILL([0, 0, 1, 1], 0.6);
+            CTX.depthTest = CTX.depthWrite = false;
+            DEVICE.bindRenderTarget(MASK_TARGET);
+            DEVICE.clear({ color: [0, 0, 0, 0] });
+            // Existing vector projection to 64x64, target viewport 20x20.
+            CTX.fillStyle = [1, 1, 1, 0.5];
+            CTX.fillRect(12.8, 0, 12.8, 64);
+            CTX.fillStyle = [1, 1, 1, 1];
+            CTX.fillRect(25.6, 0, 12.8, 64);
+            CTX.flush();
+            DEVICE.unbindRenderTarget(MASK_TARGET);
+            const MASK = { texture: MASK_TARGET, x: 12, y: 20, width: 16, height: 16, depth: 0.5, opacity: 0.32 };
+            const DRAW_MASK = (pass) =>
+                MASK_SURFACE.draw({
+                    vertices: V,
+                    projection: PROJECTION,
+                    colorTexture: MASK_COLOR,
+                    depthTexture: MASK_DEPTH,
+                    pass,
+                    mask: MASK,
+                });
+            let rejectedMask = false;
+            try {
+                SURFACE.draw({
+                    vertices: V,
+                    projection: PROJECTION,
+                    colorTexture: MASK_COLOR,
+                    depthTexture: MASK_DEPTH,
+                    mask: MASK,
+                });
+            } catch {
+                rejectedMask = true;
+            }
+            let rejectedFeedback = false,
+                rejectedBounds = false;
+            try {
+                MASK_SURFACE.draw({
+                    vertices: V,
+                    projection: PROJECTION,
+                    colorTexture: MASK_COLOR,
+                    depthTexture: MASK_DEPTH,
+                    mask: { ...MASK, texture: DEPTH_ONLY },
+                });
+            } catch {
+                rejectedFeedback = true;
+            }
+            try {
+                MASK_SURFACE.draw({
+                    vertices: V,
+                    projection: PROJECTION,
+                    colorTexture: MASK_COLOR,
+                    depthTexture: MASK_DEPTH,
+                    mask: { ...MASK, width: 21 },
+                });
+            } catch {
+                rejectedBounds = true;
+            }
+            DRAW_MASK('opaque');
+            FILL([0, 1, 0, 1], -0.8, 22, 32, 2, 8); // genuinely nearer opaque actor
+            CTX.depthTest = CTX.depthWrite = false;
+            DRAW_MASK('translucent');
+            const MASK_PIXELS = [READ(8, 35), READ(14, 35), READ(18, 35), READ(21, 35), READ(23, 35), READ(29, 35)];
+            const MASK_ERROR = GL.getError();
+            DEVICE.unbindRenderTarget(DEPTH_ONLY);
+            CTX.endFrame();
+            return { maskPixels: MASK_PIXELS, maskError: MASK_ERROR, rejectedMask, rejectedFeedback, rejectedBounds };
+        };
+        const MASK_RESULT = MASK_FRAME();
         const BYTES = DEVICE.stats.gpuRenderTargetBytes;
         const REPLACEMENT = DEVICE.createRenderTarget(32, 32, { depth: true });
         const DELTA = DEVICE.stats.gpuRenderTargetBytes - BYTES;
@@ -227,12 +309,18 @@ export async function exerciseSurfaceDepth(page) {
             depthOnly: DEPTH_ONLY,
             extension: GL.getExtension('WEBGL_lose_context'),
             canvas: CANVAS,
+            maskFrame: MASK_FRAME,
+            maskSurface: MASK_SURFACE,
+            maskTarget: MASK_TARGET,
+            maskColor: MASK_COLOR,
+            maskDepth: MASK_DEPTH,
         };
         return {
             ...INITIAL,
             reversed: REVERSED.scene,
             delta: DELTA,
             restoredBytes: DEVICE.stats.gpuRenderTargetBytes === BYTES,
+            ...MASK_RESULT,
         };
     });
     assert.equal(RESULT.defaultDepth, false);
@@ -263,6 +351,16 @@ export async function exerciseSurfaceDepth(page) {
     assert.equal(RESULT.error, 0);
     assert.equal(RESULT.delta, 32 * 32 * 8);
     assert.equal(RESULT.restoredBytes, true);
+    assert.deepEqual(RESULT.maskPixels[0], [255, 0, 0, 255]);
+    assert.deepEqual(RESULT.maskPixels[1], [255, 0, 0, 255]);
+    assert.ok(Math.abs(RESULT.maskPixels[2][0] - 168) <= 1 && Math.abs(RESULT.maskPixels[2][2] - 87) <= 1);
+    assert.ok(Math.abs(RESULT.maskPixels[3][0] - 82) <= 1 && Math.abs(RESULT.maskPixels[3][2] - 173) <= 1);
+    assert.deepEqual(RESULT.maskPixels[4], [0, 255, 0, 255]);
+    assert.deepEqual(RESULT.maskPixels[5], [255, 0, 0, 255]);
+    assert.equal(RESULT.rejectedMask, true);
+    assert.equal(RESULT.rejectedFeedback, true);
+    assert.equal(RESULT.rejectedBounds, true);
+    assert.equal(RESULT.maskError, 0);
     const LOSS_SUPPORTED = await page.evaluate(() => Boolean(window.__surfaceDepthProbe.extension));
     let restored = false;
     if (LOSS_SUPPORTED) {
@@ -275,10 +373,17 @@ export async function exerciseSurfaceDepth(page) {
         assert.deepEqual(REPAINT.interop, RESULT.interop);
         assert.deepEqual(REPAINT.clipped, RESULT.clipped);
         assert.equal(REPAINT.error, 0);
+        const MASK_REPAINT = await page.evaluate(() => window.__surfaceDepthProbe.maskFrame());
+        assert.deepEqual(MASK_REPAINT.maskPixels, RESULT.maskPixels);
+        assert.equal(MASK_REPAINT.maskError, 0);
         restored = true;
     }
     await page.evaluate(() => {
         const P = window.__surfaceDepthProbe;
+        P.maskSurface.dispose();
+        P.device.deleteRenderTarget(P.maskTarget);
+        P.device.deleteTexture(P.maskColor);
+        P.device.deleteTexture(P.maskDepth);
         P.surface.dispose();
         P.post.dispose();
         P.device.deleteRenderTarget(P.colorOnly);
