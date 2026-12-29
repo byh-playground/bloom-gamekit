@@ -100,3 +100,38 @@ for (const [COUNT, PLANE] of [
     assert.throws(() => CONTROL.start([NaN]));
     assert.throws(() => createMotionController({ ...SAVED, version: 'bad' }));
 }
+
+// Six independent actions sharing one network. Select with perturbed goals only.
+const BANK = dataset(3, [1, 0]);
+for (const [I, CLIP] of BANK.clips.entries()) {
+    CLIP.id = 'reach' + I;
+}
+const PHASE = trainMotionController(BANK, { phaseLocked: true, width: 144 });
+const SAVED_BANK = JSON.parse(
+    JSON.stringify(
+        tuneMotionDrive(PHASE, { clips: BANK.clips, rapier: RAPIER, three: THREE, createActor: createMotionActor })
+            .model,
+    ),
+);
+for (const CLIP of BANK.clips) {
+    const WORLD = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    WORLD.timestep = 1 / 120;
+    try {
+        const ACTOR = createMotionActor({ model: SAVED_BANK, world: WORLD, rapier: RAPIER, three: THREE });
+        assert.equal(ACTOR.start([CLIP.goal[0] + 0.01]).id, CLIP.id);
+        let error = 0;
+        for (let i = 1; i <= 96; i++) {
+            const FRAME = ACTOR.step();
+            WORLD.step();
+            error += Math.hypot(
+                ...ACTOR.read()
+                    .slice(14, 17)
+                    .map((v, j) => v - CLIP.frames[i][14 + j]),
+            );
+            assert.equal(FRAME.id, CLIP.id);
+        }
+        assert.ok(error / 96 < 0.09);
+    } finally {
+        WORLD.free();
+    }
+}

@@ -1,3 +1,7 @@
+## v0.84.0 (2026-12-29)
+
+- motion-training과 motion-matching에서 목표별 진행률 신경망 및 물리 구동 평가를 선택할 수 있습니다. Python 영상 피팅에 필수 관절 설정, GNM Body, 자세 교환과 다리 IK를 추가했습니다.
+
 ## v0.83.2 (2026-12-29)
 
 - [rendering](../../modules/rendering/README.md)의 SurfaceDepthRenderer는 선택형 실제 framebuffer 알파 마스크로 부분 깊이 cutaway를 합성합니다. 기존 ellipse, 마스크 없는 표면, 색상 전용 기본 경로와 불투명 깊이 기록·반투명 read-only 계약은 그대로입니다.

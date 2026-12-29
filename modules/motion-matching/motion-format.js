@@ -1,6 +1,22 @@
 // The same schema and feature order are bundled into both standalone entry points.
 export const MOTION_VERSION = 'bloom-motion-controller-1';
+export const PHASE_VERSION = 'bloom-phase-controller-1';
 export class MotionFormat {
+    static checkPrototypes(clips, actions, goals) {
+        if (
+            clips.length !== actions.length ||
+            new Set(clips.map((c) => JSON.stringify(c.goal))).size !== clips.length
+        ) {
+            throw new RangeError('목표와 동작은 일대일이어야 합니다');
+        }
+        for (const CLIP of clips) {
+            MotionFormat.checkVector(CLIP.goal, goals.length);
+            if (!Number.isFinite(CLIP.durationMs) || CLIP.durationMs <= 0) {
+                throw new RangeError('동작 길이 오류');
+            }
+        }
+    }
+
     static checkVector(a, n) {
         if (!Array.isArray(a) || a.length !== n || !a.every(Number.isFinite)) {
             throw new TypeError('동작 벡터 길이 또는 수치 오류');

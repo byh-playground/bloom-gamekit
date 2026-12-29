@@ -26,9 +26,11 @@ function tick() {
 }
 ```
 
-게임 시뮬레이션 워커가 모든 캐릭터의 step을 호출하고 월드는 한 번만 전진합니다. step에 같은 규격의 목표 배열을 넣으면 진행 중 목표가 갱신됩니다. 다른 기술을 다시 고르려면 start를 호출합니다. 튜닝 생략 시 월드 주기를 직접 지정합니다(예시 120Hz). setRoot(위치, 회전)는 목표 좌표계만 갱신합니다. read는 그 좌표계의 실제 자세를 반환합니다. 제거할 때 actor.dispose(), 월드 종료 시 world.free()를 호출하세요.
+게임 시뮬레이션 워커가 모든 캐릭터의 step을 호출하고 월드는 한 번만 전진합니다. 기본 모델은 step에 같은 규격의 목표 배열을 넣으면 진행 중 목표가 갱신됩니다. 다른 기술을 다시 고르려면 start를 호출합니다. 튜닝 생략 시 월드 주기를 직접 지정합니다(예시 120Hz). setRoot(위치, 회전)는 목표 좌표계만 갱신합니다. read는 그 좌표계의 실제 자세를 반환합니다. 제거할 때 actor.dispose(), 월드 종료 시 world.free()를 호출하세요.
 
-다른 엔진은 `createMotionController(model)`의 start(goal, pose)와 step(dtMs, pose, goal)을 사용합니다. 실제 자세를 주면 압축한 상태를 feedback 비율만큼 다음 추론에 반영합니다. 커스텀 제어기는 createMotionRig와 driveMotionRig만 사용할 수 있습니다. Rapier·Three는 소비자가 주입합니다. 자동 충돌층 설정, 점프·득점·넘어짐 등은 게임 규칙에 맞춰 설정하세요.
+다른 엔진은 `createMotionController(model)`의 start(goal, pose)와 step(dtMs, pose, goal)을 사용합니다. 기본 모델에 실제 자세를 주면 압축한 상태를 feedback 비율만큼 다음 추론에 반영합니다. 커스텀 제어기는 createMotionRig와 driveMotionRig만 사용할 수 있습니다. Rapier·Three는 소비자가 주입합니다. 자동 충돌층 설정, 점프·득점·넘어짐 등은 게임 규칙에 맞춰 설정하세요.
+
+선택형 `phaseLocked` 모델은 start에서 가장 가까운 목표를 고정합니다. 진행 중에는 목표와 자세 피드백을 신경망에 반영하지 않습니다. 물리 구동은 계속 실제 강체를 추적합니다. [학습 조건](../motion-training/README.md)을 확인하세요.
 
 ### 기존 클립 API
 
