@@ -14730,6 +14730,13 @@ void main(){
     gl_FragDepth=depth;
     fragColor=ink;
 }`;
+  var MASK_FRAGMENT = SURFACE_FRAGMENT.replace(
+    "uniform vec2 u_cut;",
+    "uniform vec2 u_cut;\nuniform sampler2D u_mask;\nuniform vec4 u_maskRect;"
+  ).replace(
+    "vec2 delta=(v_position-u_aperture.xy)/u_aperture.zw;\n        if(dot(delta,delta)<1.0)opacity*=u_cut.y;",
+    "vec2 local=floor(gl_FragCoord.xy-u_maskRect.xy);\n        if(all(greaterThanEqual(local,vec2(0.0)))&&all(lessThan(local,u_maskRect.zw))){\n            float coverage=clamp(texelFetch(u_mask,ivec2(local),0).a,0.0,1.0);\n            opacity*=mix(1.0,u_cut.y,coverage);\n        }"
+  );
   var OPAQUE_DEPTH = Object.freeze({ test: true, write: true, func: "lequal" });
   var TRANSLUCENT_DEPTH = Object.freeze({ test: true, write: false, func: "lequal" });
 
