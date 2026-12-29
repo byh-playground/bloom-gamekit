@@ -43,6 +43,10 @@ function high(x) {
   f64[0] = x;
   return u32[HI];
 }
+function low(x) {
+  f64[0] = x;
+  return u32[LO];
+}
 function fromWords(hi, lo) {
   u32[HI] = hi;
   u32[LO] = lo;
@@ -66,9 +70,503 @@ function pow2(n) {
 * software is freely granted, provided that this notice
 * is preserved.
 */
+var X1P24 = 16777216;
+var X1P_24 = 5960464477539063e-23;
 var X1P1023 = fromWords(2145386496, 0);
 var X1P_1022 = fromWords(1048576, 0);
+var X1P53 = 9007199254740992;
+function scalbn(x, n) {
+  let y = x;
+  if (n > 1023) {
+    y *= X1P1023;
+    n -= 1023;
+    if (n > 1023) {
+      y *= X1P1023;
+      n -= 1023;
+      if (n > 1023) n = 1023;
+    }
+  } else if (n < -1022) {
+    y *= X1P_1022 * X1P53;
+    n += 969;
+    if (n < -1022) {
+      y *= X1P_1022 * X1P53;
+      n += 969;
+      if (n < -1022) n = -1022;
+    }
+  }
+  return y * pow2(n);
+}
+var TO_INT = 6755399441055744;
+var INV_PIO2 = 0.6366197723675814;
+var PIO2_1 = 1.5707963267341256;
+var PIO2_1T = 6077100506506192e-26;
+var PIO2_2 = 6077100506303966e-26;
+var PIO2_2T = 20222662487959506e-37;
+var PIO2_3 = 20222662487111665e-37;
+var PIO2_3T = 84784276603689e-45;
+var REM = /* @__PURE__ */ new Float64Array(2);
+function medium(x, ix) {
+  const fn = x * INV_PIO2 + TO_INT - TO_INT;
+  const n = fn | 0;
+  let r = x - fn * PIO2_1;
+  let w = fn * PIO2_1T;
+  let y0 = r - w;
+  const ex = ix >>> 20;
+  if (ex - (high(y0) >>> 20 & 2047) > 16) {
+    let t = r;
+    w = fn * PIO2_2;
+    r = t - w;
+    w = fn * PIO2_2T - (t - r - w);
+    y0 = r - w;
+    if (ex - (high(y0) >>> 20 & 2047) > 49) {
+      t = r;
+      w = fn * PIO2_3;
+      r = t - w;
+      w = fn * PIO2_3T - (t - r - w);
+      y0 = r - w;
+    }
+  }
+  REM[0] = y0;
+  REM[1] = r - y0 - w;
+  return n;
+}
+function near(x, sign, k) {
+  if (sign === 0) {
+    const z2 = x - k * PIO2_1;
+    REM[0] = z2 - k * PIO2_1T;
+    REM[1] = z2 - REM[0] - k * PIO2_1T;
+    return k;
+  }
+  const z = x + k * PIO2_1;
+  REM[0] = z + k * PIO2_1T;
+  REM[1] = z - REM[0] + k * PIO2_1T;
+  return -k;
+}
+function remPio2(x) {
+  const hx = high(x);
+  const sign = hx >>> 31;
+  const ix = hx & 2147483647;
+  if (ix <= 1074752122) {
+    if ((ix & 1048575) === 598523) return medium(x, ix);
+    return near(x, sign, ix <= 1073928572 ? 1 : 2);
+  }
+  if (ix <= 1075594811) {
+    if (ix <= 1075183036) return ix === 1074977148 ? medium(x, ix) : near(x, sign, 3);
+    return ix === 1075388923 ? medium(x, ix) : near(x, sign, 4);
+  }
+  if (ix < 1094263291) return medium(x, ix);
+  if (ix >= 2146435072) {
+    REM[0] = REM[1] = x - x;
+    return 0;
+  }
+  let z = fromWords(hx & 1048575 | 1046 << 20, low(x));
+  const tx = [
+    0,
+    0,
+    0
+  ];
+  for (let i2 = 0; i2 < 2; i2++) {
+    tx[i2] = z | 0;
+    z = (z - tx[i2]) * X1P24;
+  }
+  tx[2] = z;
+  let i = 2;
+  while (i !== 0 && tx[i] === 0) i--;
+  const ty = [0, 0];
+  const n = remPio2Large(tx.slice(0, i + 1), ty, (ix >> 20) - 1046);
+  if (sign !== 0) {
+    REM[0] = -ty[0];
+    REM[1] = -ty[1];
+    return -n;
+  }
+  REM[0] = ty[0];
+  REM[1] = ty[1];
+  return n;
+}
+var IPIO2 = [
+  10680707,
+  7228996,
+  1387004,
+  2578385,
+  16069853,
+  12639074,
+  9804092,
+  4427841,
+  16666979,
+  11263675,
+  12935607,
+  2387514,
+  4345298,
+  14681673,
+  3074569,
+  13734428,
+  16653803,
+  1880361,
+  10960616,
+  8533493,
+  3062596,
+  8710556,
+  7349940,
+  6258241,
+  3772886,
+  3769171,
+  3798172,
+  8675211,
+  12450088,
+  3874808,
+  9961438,
+  366607,
+  15675153,
+  9132554,
+  7151469,
+  3571407,
+  2607881,
+  12013382,
+  4155038,
+  6285869,
+  7677882,
+  13102053,
+  15825725,
+  473591,
+  9065106,
+  15363067,
+  6271263,
+  9264392,
+  5636912,
+  4652155,
+  7056368,
+  13614112,
+  10155062,
+  1944035,
+  9527646,
+  15080200,
+  6658437,
+  6231200,
+  6832269,
+  16767104,
+  5075751,
+  3212806,
+  1398474,
+  7579849,
+  6349435,
+  12618859
+];
+var PIO2 = [
+  1.570796251296997,
+  7549789415861596e-23,
+  5390302529957765e-30,
+  3282003415807913e-37,
+  1270655753080676e-44,
+  12293330898111133e-52,
+  27337005381646456e-60,
+  21674168387780482e-67
+];
+function remPio2Large(x, y, e0) {
+  const jk = 4;
+  const jp = jk;
+  const f = new Array(20).fill(0);
+  const fq = new Array(20).fill(0);
+  const q = new Array(20).fill(0);
+  const iq = new Array(20).fill(0);
+  const jx = x.length - 1;
+  let jv = (e0 - 3) / 24 | 0;
+  if (jv < 0) jv = 0;
+  let q0 = e0 - 24 * (jv + 1);
+  let j = jv - jx;
+  for (let i = 0; i <= jx + jk; i++, j++) f[i] = j < 0 ? 0 : IPIO2[j];
+  for (let i = 0; i <= jk; i++) {
+    let fw2 = 0;
+    for (let k = 0; k <= jx; k++) fw2 += x[k] * f[jx + i - k];
+    q[i] = fw2;
+  }
+  let jz = jk;
+  let z;
+  let n;
+  let ih;
+  for (; ; ) {
+    let i = 0;
+    z = q[jz];
+    for (let k = jz; k > 0; k--) {
+      const fw2 = X1P_24 * z | 0;
+      iq[i] = z - X1P24 * fw2 | 0;
+      z = q[k - 1] + fw2;
+      i++;
+    }
+    z = scalbn(z, q0);
+    z -= 8 * Math.floor(z * 0.125);
+    n = z | 0;
+    z -= n;
+    ih = 0;
+    if (q0 > 0) {
+      i = iq[jz - 1] >> 24 - q0;
+      n += i;
+      iq[jz - 1] = iq[jz - 1] - (i << 24 - q0);
+      ih = iq[jz - 1] >> 23 - q0;
+    } else if (q0 === 0) ih = iq[jz - 1] >> 23;
+    else if (z >= 0.5) ih = 2;
+    if (ih > 0) {
+      n += 1;
+      let carry = 0;
+      for (let k = 0; k < jz; k++) {
+        const v = iq[k];
+        if (carry === 0) {
+          if (v !== 0) {
+            carry = 1;
+            iq[k] = 16777216 - v;
+          }
+        } else iq[k] = 16777215 - v;
+      }
+      if (q0 === 1) iq[jz - 1] = iq[jz - 1] & 8388607;
+      else if (q0 === 2) iq[jz - 1] = iq[jz - 1] & 4194303;
+      if (ih === 2) {
+        z = 1 - z;
+        if (carry !== 0) z -= scalbn(1, q0);
+      }
+    }
+    if (z === 0) {
+      let any = 0;
+      for (let k = jz - 1; k >= jk; k--) any |= iq[k];
+      if (any === 0) {
+        let k = 1;
+        while (iq[jk - k] === 0) k++;
+        for (let m = jz + 1; m <= jz + k; m++) {
+          f[jx + m] = IPIO2[jv + m];
+          let fw2 = 0;
+          for (let l = 0; l <= jx; l++) fw2 += x[l] * f[jx + m - l];
+          q[m] = fw2;
+        }
+        jz += k;
+        continue;
+      }
+    }
+    break;
+  }
+  if (z === 0) {
+    jz -= 1;
+    q0 -= 24;
+    while (iq[jz] === 0) {
+      jz--;
+      q0 -= 24;
+    }
+  } else {
+    z = scalbn(z, -q0);
+    if (z >= X1P24) {
+      const fw2 = X1P_24 * z | 0;
+      iq[jz] = z - X1P24 * fw2 | 0;
+      jz++;
+      q0 += 24;
+      iq[jz] = fw2;
+    } else iq[jz] = z | 0;
+  }
+  let fw = scalbn(1, q0);
+  for (let i = jz; i >= 0; i--) {
+    q[i] = fw * iq[i];
+    fw *= X1P_24;
+  }
+  for (let i = jz; i >= 0; i--) {
+    fw = 0;
+    for (let k = 0; k <= jp && k <= jz - i; k++) fw += PIO2[k] * q[i + k];
+    fq[jz - i] = fw;
+  }
+  fw = 0;
+  for (let i = jz; i >= 0; i--) fw += fq[i];
+  y[0] = ih === 0 ? fw : -fw;
+  fw = fq[0] - fw;
+  for (let i = 1; i <= jz; i++) fw += fq[i];
+  y[1] = ih === 0 ? fw : -fw;
+  return n & 7;
+}
+var S1 = -0.16666666666666632;
+var S2 = 0.00833333333332249;
+var S3 = -1984126982985795e-19;
+var S4 = 27557313707070068e-22;
+var S5 = -25050760253406863e-24;
+var S6 = 158969099521155e-24;
+function kSin(x, y, iy) {
+  const z = x * x;
+  const w = z * z;
+  const r = S2 + z * (S3 + z * S4) + z * w * (S5 + z * S6);
+  const v = z * x;
+  if (iy === 0) return x + v * (S1 + z * r);
+  return x - (z * (0.5 * y - v * r) - y - v * S1);
+}
+var C1 = 0.0416666666666666;
+var C2 = -0.001388888888887411;
+var C3 = 2480158728947673e-20;
+var C4 = -27557314351390663e-23;
+var C5 = 2087572321298175e-24;
+var C6 = -11359647557788195e-27;
+function kCos(x, y) {
+  const z = x * x;
+  const w = z * z;
+  const r = z * (C1 + z * (C2 + z * C3)) + w * w * (C4 + z * (C5 + z * C6));
+  const hz = 0.5 * z;
+  const v = 1 - hz;
+  return v + (1 - v - hz + (z * r - x * y));
+}
+function sin(x) {
+  x = +x;
+  const ix = high(x) & 2147483647;
+  if (ix <= 1072243195) {
+    if (ix < 1045430272) return x;
+    return kSin(x, 0, 0);
+  }
+  if (ix >= 2146435072) return x - x;
+  const n = remPio2(x);
+  const y0 = REM[0];
+  const y1 = REM[1];
+  switch (n & 3) {
+    case 0:
+      return kSin(y0, y1, 1);
+    case 1:
+      return kCos(y0, y1);
+    case 2:
+      return -kSin(y0, y1, 1);
+    default:
+      return -kCos(y0, y1);
+  }
+}
+function cos(x) {
+  x = +x;
+  const ix = high(x) & 2147483647;
+  if (ix <= 1072243195) {
+    if (ix < 1044816030) return 1;
+    return kCos(x, 0);
+  }
+  if (ix >= 2146435072) return x - x;
+  const n = remPio2(x);
+  const y0 = REM[0];
+  const y1 = REM[1];
+  switch (n & 3) {
+    case 0:
+      return kCos(y0, y1);
+    case 1:
+      return -kSin(y0, y1, 1);
+    case 2:
+      return -kCos(y0, y1);
+    default:
+      return kSin(y0, y1, 1);
+  }
+}
 var X1P_120 = fromWords(946864128, 0);
+var ATANHI = [
+  0.4636476090008061,
+  0.7853981633974483,
+  0.982793723247329,
+  1.5707963267948966
+];
+var ATANLO = [
+  22698777452961687e-33,
+  3061616997868383e-32,
+  13903311031230998e-33,
+  6123233995736766e-32
+];
+var AT = [
+  0.3333333333333293,
+  -0.19999999999876483,
+  0.14285714272503466,
+  -0.11111110405462356,
+  0.09090887133436507,
+  -0.0769187620504483,
+  0.06661073137387531,
+  -0.058335701337905735,
+  0.049768779946159324,
+  -0.036531572744216916,
+  0.016285820115365782
+];
+function atan(x) {
+  x = +x;
+  const hx = high(x);
+  const negative = hx >>> 31 !== 0;
+  const ix = hx & 2147483647;
+  if (ix >= 1141899264) {
+    if (x !== x) return x;
+    return negative ? -ATANHI[3] : ATANHI[3];
+  }
+  let id;
+  if (ix < 1071382528) {
+    if (ix < 1044381696) return x;
+    id = -1;
+  } else {
+    x = Math.abs(x);
+    if (ix < 1072889856) {
+      if (ix < 1072037888) {
+        id = 0;
+        x = (2 * x - 1) / (2 + x);
+      } else {
+        id = 1;
+        x = (x - 1) / (x + 1);
+      }
+    } else if (ix < 1073971200) {
+      id = 2;
+      x = (x - 1.5) / (1 + 1.5 * x);
+    } else {
+      id = 3;
+      x = -1 / x;
+    }
+  }
+  const z = x * x;
+  const w = z * z;
+  const s1 = z * (AT[0] + w * (AT[2] + w * (AT[4] + w * (AT[6] + w * (AT[8] + w * AT[10])))));
+  const s2 = w * (AT[1] + w * (AT[3] + w * (AT[5] + w * (AT[7] + w * AT[9]))));
+  if (id < 0) return x - x * (s1 + s2);
+  const y = ATANHI[id] - (x * (s1 + s2) - ATANLO[id] - x);
+  return negative ? -y : y;
+}
+var PI = 3.141592653589793;
+var PI_LO = 12246467991473532e-32;
+function atan2(y, x) {
+  y = +y;
+  x = +x;
+  if (x !== x || y !== y) return x + y;
+  let ix = high(x);
+  const lx = low(x);
+  let iy = high(y);
+  const ly = low(y);
+  if ((ix - 1072693248 >>> 0 | lx) === 0) return atan(y);
+  const m = iy >>> 31 & 1 | ix >>> 30 & 2;
+  ix &= 2147483647;
+  iy &= 2147483647;
+  if ((iy | ly) === 0) {
+    if (m < 2) return y;
+    return m === 2 ? PI : -3.141592653589793;
+  }
+  if ((ix | lx) === 0) return m & 1 ? -3.141592653589793 / 2 : PI / 2;
+  if (ix === 2146435072) {
+    if (iy === 2146435072) switch (m) {
+      case 0:
+        return PI / 4;
+      case 1:
+        return -3.141592653589793 / 4;
+      case 2:
+        return 3 * PI / 4;
+      default:
+        return -3 * PI / 4;
+    }
+    switch (m) {
+      case 0:
+        return 0;
+      case 1:
+        return -0;
+      case 2:
+        return PI;
+      default:
+        return -3.141592653589793;
+    }
+  }
+  if (ix + (64 << 20) < iy || iy === 2146435072) return m & 1 ? -3.141592653589793 / 2 : PI / 2;
+  const z = m & 2 && iy + (64 << 20) < ix ? 0 : atan(Math.abs(y / x));
+  switch (m) {
+    case 0:
+      return z;
+    case 1:
+      return -z;
+    case 2:
+      return PI - (z - PI_LO);
+    default:
+      return z - PI_LO - PI;
+  }
+}
 var LN2_HI = 0.6931471803691238;
 var LN2_LO = 19082149292705877e-26;
 var INVLN2 = 1.4426950408889634;
@@ -301,6 +799,138 @@ function createMotionRig(options) {
 }
 var DRIVE_MOTION_RIG = MotionRig.driveMotionRig;
 
+// modules/motion-matching/motion-track.js
+var CHANNELS = 10;
+var SCALE = 1e3;
+var MotionTrack = class _MotionTrack {
+  #rows;
+  #middle;
+  #turn;
+  /** Store an independent copy of an odd number of fixed-point samples. */
+  constructor(rows) {
+    if (!Array.isArray(rows) || rows.length < 3 || rows.length % 2 !== 1) {
+      throw new RangeError("A motion track needs an odd number of samples and a central event");
+    }
+    this.#rows = Array.from(rows, (row) => {
+      if (!Array.isArray(row) || row.length !== CHANNELS || !Array.from(row).every(Number.isSafeInteger)) {
+        throw new TypeError("Expected ten integer motion channels");
+      }
+      return row.slice();
+    });
+    this.#middle = (rows.length - 1) / 2;
+    this.#turn = Math.sign(this.#rows.at(-1)[0]) * 2 * Math.PI;
+  }
+  /**
+   * Offline Y-up, +X-forward clip conversion. Each frame stores 7 numbers
+   * per body (metres, then XYZW). The optional zero-based anchorFrame defaults
+   * to the first highest effector frame. Half-steps count intervals, filterRadius counts frames.
+   */
+  static bake({ frames, three, root, torso, effector, support, halfSteps, filterRadius, anchorFrame }) {
+    if (!Array.isArray(frames) || frames.length < 3 || !Number.isSafeInteger(halfSteps) || halfSteps < 1 || !Number.isSafeInteger(filterRadius) || filterRadius < 0) {
+      throw new RangeError("Invalid motion track sampling parameters");
+    }
+    const COUNT = frames[0]?.length / 7;
+    if (!Number.isInteger(COUNT) || [root, torso, effector, support].some((i) => !Number.isInteger(i) || i < 0 || i >= COUNT)) {
+      throw new RangeError("Invalid motion track body index");
+    }
+    for (const FRAME of frames) {
+      MotionFormat.checkPose(FRAME, COUNT);
+    }
+    if (anchorFrame !== void 0 && (!Number.isInteger(anchorFrame) || anchorFrame < 0 || anchorFrame >= frames.length)) {
+      throw new RangeError("Invalid anchorFrame in motion track");
+    }
+    const ANCHOR = anchorFrame ?? frames.reduce((best, f, i) => f[effector * 7 + 1] > frames[best][effector * 7 + 1] ? i : best, 0);
+    const STRIKE = _MotionTrack.#offset(three, frames[ANCHOR], effector, root);
+    const HEADING = atan2(STRIKE.z, STRIKE.x);
+    const ALIGN = new three.Quaternion(0, sin(HEADING / 2), 0, cos(HEADING / 2));
+    const ROWS = [];
+    let yaw = 0;
+    for (const FRAME of frames) {
+      const FORWARD = new three.Vector3(1, 0, 0).applyQuaternion(
+        new three.Quaternion().fromArray(FRAME, root * 7 + 3)
+      );
+      const ANGLE = atan2(-FORWARD.z, FORWARD.x);
+      yaw += atan2(sin(ANGLE - yaw), cos(ANGLE - yaw));
+      const TORSO = _MotionTrack.#offset(three, FRAME, torso, root).applyQuaternion(ALIGN);
+      ROWS.push([
+        yaw,
+        atan2(-TORSO.x, TORSO.y),
+        ..._MotionTrack.#offset(three, FRAME, effector, root).applyQuaternion(ALIGN).toArray(),
+        ..._MotionTrack.#offset(three, FRAME, support, root).applyQuaternion(ALIGN).toArray(),
+        FRAME[support * 7 + 1],
+        FRAME[root * 7 + 1] - frames[0][root * 7 + 1]
+      ]);
+    }
+    return _MotionTrack.#resample(ROWS, ANCHOR, halfSteps, filterRadius);
+  }
+  static #offset(three, frame, body, root) {
+    return new three.Vector3().fromArray(frame, body * 7).sub(new three.Vector3().fromArray(frame, root * 7));
+  }
+  static #resample(rows, anchor, halfSteps, radius) {
+    return Array.from({ length: 2 * halfSteps + 1 }, (_, i) => {
+      const CENTER = Math.round(
+        i <= halfSteps ? anchor * i / halfSteps : anchor + (rows.length - 1 - anchor) * (i - halfSteps) / halfSteps
+      );
+      const BLOCK = rows.slice(Math.max(0, CENTER - radius), CENTER + radius + 1);
+      return rows[0].map(
+        (_2, j) => Math.round(SCALE * BLOCK.reduce((sum, row) => sum + row[j], 0) / BLOCK.length)
+      );
+    });
+  }
+  /** Map the game's event onto the central sample without wrapping angles. */
+  sample(phase, contact) {
+    if (!(phase >= 0 && phase <= 1 && contact > 0 && contact < 1) || !Number.isFinite(phase) || !Number.isFinite(contact)) {
+      throw new RangeError("Expected a phase in [0,1] and contact in (0,1)");
+    }
+    const PROGRESS = phase / contact;
+    const POSITION = phase < contact ? this.#middle * PROGRESS : this.#middle + this.#middle * (phase - contact) / (1 - contact);
+    const INDEX = Math.min(this.#rows.length - 2, Math.floor(POSITION));
+    const A = this.#rows[INDEX], B = this.#rows[INDEX + 1], T = POSITION - INDEX;
+    return {
+      progress: PROGRESS,
+      yaw: _MotionTrack.#channel(A, B, T, 0),
+      lean: _MotionTrack.#channel(A, B, T, 1),
+      x: _MotionTrack.#channel(A, B, T, 2),
+      y: _MotionTrack.#channel(A, B, T, 3),
+      z: _MotionTrack.#channel(A, B, T, 4),
+      supportX: _MotionTrack.#channel(A, B, T, 5),
+      supportY: _MotionTrack.#channel(A, B, T, 6),
+      supportZ: _MotionTrack.#channel(A, B, T, 7),
+      supportHeight: _MotionTrack.#channel(A, B, T, 8),
+      rise: _MotionTrack.#channel(A, B, T, 9)
+    };
+  }
+  static #channel(a, b, t, i) {
+    return ((1 - t) * a[i] + t * b[i]) * (1 / SCALE);
+  }
+  /** Fade to a base yaw one full turn away only after the game-selected turn phase. */
+  blendYaw(phase, baseYaw, sampleYaw, weight, turnAt = 1) {
+    if (!(phase >= 0 && phase <= 1 && weight >= 0 && weight <= 1 && turnAt >= 0 && turnAt <= 1) || !Number.isFinite(phase) || !Number.isFinite(weight) || !Number.isFinite(turnAt) || !Number.isFinite(baseYaw) || !Number.isFinite(sampleYaw)) {
+      throw new RangeError("Invalid motion yaw blend");
+    }
+    const END = phase > turnAt ? this.#turn : 0;
+    return (1 - weight) * (baseYaw + END) + weight * sampleYaw;
+  }
+  /** Smooth ease-in/hold/ease-out on any normalized phase clock. */
+  static weight(phase, enter, full, release, exit) {
+    if (!(enter < full && full <= release && release < exit) || !Number.isFinite(phase) || !Number.isFinite(enter) || !Number.isFinite(full) || !Number.isFinite(release) || !Number.isFinite(exit)) {
+      throw new RangeError("Invalid motion blend window");
+    }
+    const A = Math.max(0, Math.min(1, (phase - enter) / (full - enter)));
+    const B = Math.max(0, Math.min(1, (phase - release) / (exit - release)));
+    return A * A * (3 - 2 * A) * (1 - B * B * (3 - 2 * B));
+  }
+  /** Blend the captured effector offset into an existing IK target, scaling reach along +X. */
+  static warpReach(target, sample, weight, reachScale, targetHeight, side) {
+    if (!Number.isFinite(weight) || weight < 0 || weight > 1 || !Number.isFinite(reachScale) || !Number.isFinite(targetHeight) || side !== -1 && side !== 1 || !Number.isFinite(sample.x) || !Number.isFinite(sample.z) || !Number.isFinite(target.x) || !Number.isFinite(target.y) || !Number.isFinite(target.z)) {
+      throw new RangeError("Invalid motion reach blend");
+    }
+    target.x = (1 - weight) * target.x + weight * (sample.x * reachScale);
+    target.y = (1 - weight) * target.y + weight * targetHeight;
+    target.z = (1 - weight) * target.z + weight * (side * sample.z);
+  }
+};
+
 // modules/motion-matching/index.js
 var MotionNetwork = class _MotionNetwork {
   static normalizePose(output) {
@@ -333,10 +963,10 @@ var MotionNetwork = class _MotionNetwork {
     return new _MotionNetwork(net, inputs, outputs);
   }
   constructor(net, n, m) {
-    const { mean: MEAN, scale: SCALE, hidden: HIDDEN, weights: WEIGHTS } = net;
+    const { mean: MEAN, scale: SCALE2, hidden: HIDDEN, weights: WEIGHTS } = net;
     _MotionNetwork.vector(MEAN, n);
-    _MotionNetwork.vector(SCALE, n);
-    if (!SCALE.every((v) => v > 0) || !Array.isArray(HIDDEN) || !HIDDEN.length || !Array.isArray(WEIGHTS) || WEIGHTS.length !== m) {
+    _MotionNetwork.vector(SCALE2, n);
+    if (!SCALE2.every((v) => v > 0) || !Array.isArray(HIDDEN) || !HIDDEN.length || !Array.isArray(WEIGHTS) || WEIGHTS.length !== m) {
       throw new TypeError("모델 차원 오류");
     }
     for (const ROW of HIDDEN) {
@@ -346,7 +976,7 @@ var MotionNetwork = class _MotionNetwork {
       _MotionNetwork.vector(ROW, HIDDEN.length + 1);
     }
     this.#mean = MEAN;
-    this.#scale = SCALE;
+    this.#scale = SCALE2;
     this.#hidden = HIDDEN;
     this.#weights = WEIGHTS;
     this.#inputs = new Float64Array(n);
@@ -387,8 +1017,8 @@ var ClipMatcher = class _ClipMatcher {
     return Math.min(1, Math.max(0, x));
   }
   constructor(model) {
-    const { clips: CLIPS, features: FEATURES, channels: CHANNELS } = model;
-    if (model.version !== 1 || ![FEATURES, CHANNELS, CLIPS.map((c) => c.id)].every(
+    const { clips: CLIPS, features: FEATURES, channels: CHANNELS2 } = model;
+    if (model.version !== 1 || ![FEATURES, CHANNELS2, CLIPS.map((c) => c.id)].every(
       (list) => Array.isArray(list) && list.length && list.every((x) => typeof x === "string" && x.length) && new Set(list).size === list.length
     ) || !CLIPS.every(
       (c) => Number.isFinite(c.durationMs) && c.durationMs > 0 && c.contact > 0 && c.contact < 1 && Number.isFinite(c.contact)
@@ -400,7 +1030,7 @@ var ClipMatcher = class _ClipMatcher {
     this.#count = COUNT;
     this.#projector = new MotionNetwork(model.projector, FEATURES.length, COUNT * 2);
     this.#stepper = new MotionNetwork(model.stepper, COUNT + 2, 1);
-    this.#decoder = new MotionNetwork(model.decompressor, COUNT + 1, CHANNELS.length);
+    this.#decoder = new MotionNetwork(model.decompressor, COUNT + 1, CHANNELS2.length);
   }
   #encode(state) {
     const I = this.#clips.findIndex((c) => c.id === state.id);
@@ -702,6 +1332,7 @@ function createMotionActor(options) {
   return new MotionActor(options);
 }
 export {
+  MotionTrack,
   createLatentMatcher,
   createMatcher,
   createMotionActor,

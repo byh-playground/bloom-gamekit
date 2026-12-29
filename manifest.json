@@ -19,7 +19,7 @@
     },
     {
       "file": "input.js",
-      "sha256": "379cfeb9da8d88566781a152de4eef4fa57ac5d92883fe766a2d09cc85ae352a"
+      "sha256": "5b71153c62daed99f2101111f40b108f250ad0265ee9dbc0524bf5f2be3eeee3"
     },
     {
       "file": "deterministic.js",
@@ -43,7 +43,7 @@
     },
     {
       "file": "behavior.js",
-      "sha256": "d53b4206dbf1d9ba02f180792b1348e032ff4bf24d240d6a4d22ac2f4b45c1b1"
+      "sha256": "f79c3a0140081fdbd7bf6070ba2687dc7858133080f1c85e7716a4005d883c38"
     },
     {
       "file": "spatial.js",
@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "6e53cdeee1779942913402bd2f3b9c7599b031e12bfdf7ee73d6feb3d73c82ab"
+      "sha256": "d0acc5cc38df2e8c6723b18073964904776efebc82f5a937973fd70940ef7a3f"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "ed654b2a952151cf652b095dd3a0c5454e0f98a369eaf8ec65ced62836f3cdd8"
+      "sha256": "13e9f10dbc776de2668493f557f250a987c7d69f69c223131f2160e0648d2f6d"
     },
     {
       "file": "camera.js",
@@ -115,7 +115,7 @@
     },
     {
       "file": "hud.js",
-      "sha256": "45fc1a4c7b5e708b942e2a64ee7d359b968e18b92f4fedb3c224fad8194dca24"
+      "sha256": "286241933945666e92ff00cbac0821205418040481c7175bf19f4ef695186847"
     },
     {
       "file": "emotes.js",
@@ -167,7 +167,7 @@
     },
     {
       "file": "motion-matching.js",
-      "sha256": "e3d71b8e2a9c4a8fe7b802f064c0aaad3d3fdd23c43c09b68e70ca3e22a8a524"
+      "sha256": "aad88e5d56b4a1dce162f1dd5f7ee9b71c332dea210aedc544ec66f67a4ffec0"
     },
     {
       "file": "procedural-motion.js",

@@ -1,3 +1,176 @@
+// modules/behavior/action-sequences.js
+var ActionSequences = class {
+  #entries;
+  #length;
+  constructor(table) {
+    this.#entries = new Map(Object.entries(table));
+    this.#length = 0;
+    for (const KEY of this.#entries.keys()) {
+      if (!KEY.length) {
+        throw new TypeError("Expected a nonempty action sequence");
+      }
+      this.#length = Math.max(this.#length, KEY.length);
+    }
+    if (!this.#length) {
+      throw new RangeError("Expected at least one sequence");
+    }
+  }
+  /** 가장 긴 일치부터 확인한다. 일치하지 않으면 앞쪽 기록을 한 글자씩 버린다. */
+  resolve(history, next) {
+    const KEY = (history + next).slice(-this.#length);
+    for (let start = 0; start < KEY.length; start++) {
+      const MATCH = this.#entries.get(KEY.slice(start));
+      if (MATCH !== void 0) {
+        return MATCH;
+      }
+    }
+  }
+  /** 확정된 행동만 기록한다. 다음 판정에 필요한 직전 기호까지만 남긴다. */
+  advance(history, confirmed) {
+    return this.#length === 1 ? "" : (history + confirmed).slice(1 - this.#length);
+  }
+};
+
+// modules/behavior/meters.js
+var MeterRules = class {
+  static nonNegative(value) {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new RangeError("Expected a non-negative finite number");
+    }
+  }
+  static capacity(max) {
+    if (!Number.isFinite(max) || max <= 0) {
+      throw new RangeError("Expected a positive finite capacity");
+    }
+  }
+  // 호출자가 넘긴 초 단위 시계에서 한 스텝이 경계를 걸치면 그 이후 부분만 계산한다.
+  static activeTime(elapsed, dt, delayMs) {
+    return Math.min(dt, Math.max(0, elapsed + dt - delayMs / 1e3));
+  }
+};
+var RechargingPool = class _RechargingPool {
+  #rules;
+  #value;
+  #elapsed = 0;
+  constructor({ max, rate, delayMs, boostAfterMs = delayMs, boostMultiplier = 1, tolerance = 0 }) {
+    MeterRules.capacity(max);
+    for (const VALUE of [rate, delayMs, boostAfterMs, boostMultiplier, tolerance]) {
+      MeterRules.nonNegative(VALUE);
+    }
+    if (boostAfterMs < delayMs || boostMultiplier < 1 || tolerance >= max) {
+      throw new RangeError("Invalid recovery stages or spending tolerance");
+    }
+    this.#rules = { max, rate, delayMs, boostAfterMs, boostMultiplier, tolerance };
+    this.#value = max;
+  }
+  /** 표시와 예측에서도 같은 단계별 회복량을 사용한다. rate는 초당 회복량이다. */
+  static gain({ rate, delayMs, boostAfterMs = delayMs, boostMultiplier = 1 }, elapsed, dt) {
+    const BASE = MeterRules.activeTime(elapsed, dt, delayMs);
+    const BOOST = MeterRules.activeTime(elapsed, dt, boostAfterMs);
+    return rate * (BASE + (boostMultiplier - 1) * BOOST);
+  }
+  get value() {
+    return this.#value;
+  }
+  get elapsedSeconds() {
+    return this.#elapsed;
+  }
+  tick(dt) {
+    MeterRules.nonNegative(dt);
+    if (this.#value < this.#rules.max) {
+      this.#value = Math.min(this.#rules.max, this.#value + _RechargingPool.gain(this.#rules, this.#elapsed, dt));
+      this.#elapsed += dt;
+    }
+  }
+  spend(cost) {
+    MeterRules.nonNegative(cost);
+    if (this.#value + this.#rules.tolerance < cost) {
+      return false;
+    }
+    this.#value = Math.max(0, this.#value - cost);
+    this.#elapsed = 0;
+    return true;
+  }
+  /** value와 elapsedSeconds를 함께 복원한다. */
+  load(value, elapsedSeconds) {
+    MeterRules.nonNegative(value);
+    MeterRules.nonNegative(elapsedSeconds);
+    if (value > this.#rules.max) {
+      throw new RangeError("Resource exceeds capacity");
+    }
+    this.#value = value;
+    this.#elapsed = elapsedSeconds;
+  }
+};
+var BreakGauge = class {
+  #max;
+  #delay;
+  #decay;
+  #reset;
+  #value = 0;
+  #quiet = 0;
+  #broken = false;
+  constructor({ max, decayDelayMs, decayRate, resetAfterMs }) {
+    MeterRules.capacity(max);
+    MeterRules.nonNegative(decayDelayMs);
+    MeterRules.nonNegative(decayRate);
+    MeterRules.nonNegative(resetAfterMs);
+    this.#max = max;
+    this.#delay = decayDelayMs / 1e3;
+    this.#decay = decayRate;
+    this.#reset = resetAfterMs / 1e3;
+  }
+  hit(amount, force = false) {
+    MeterRules.nonNegative(amount);
+    if (this.#broken && !force) {
+      return false;
+    }
+    this.#quiet = 0;
+    this.#value += amount;
+    this.#broken = force || this.#value >= this.#max;
+    if (this.#broken) {
+      this.#value = this.#max;
+    }
+    return this.#broken;
+  }
+  /** 외부 회복 동작이 진행 중이면 시간만 누적하고 자동 초기화와 감소를 보류한다. */
+  tick(dt, recovering = false) {
+    MeterRules.nonNegative(dt);
+    this.#quiet += dt;
+    if (recovering) {
+      return;
+    }
+    if (this.#broken && this.#quiet >= this.#reset) {
+      this.#value = 0;
+      this.#broken = false;
+    } else if (!this.#broken && this.#quiet > this.#delay) {
+      this.#value = Math.max(0, this.#value - Math.min(dt, this.#quiet - this.#delay) * this.#decay);
+    }
+  }
+  restored() {
+    this.#value = 0;
+    this.#broken = false;
+    this.#quiet = 0;
+  }
+  capture() {
+    return [this.#value, this.#quiet, this.#broken];
+  }
+  load(data) {
+    const [VALUE, QUIET, BROKEN] = data;
+    MeterRules.nonNegative(VALUE);
+    MeterRules.nonNegative(QUIET);
+    if (VALUE > this.#max || BROKEN !== (VALUE === this.#max)) {
+      throw new RangeError("Invalid break state");
+    }
+    this.#value = VALUE;
+    this.#quiet = QUIET;
+    this.#broken = BROKEN;
+  }
+  snapshot() {
+    return { value: this.#value, max: this.#max, broken: this.#broken };
+  }
+};
+
 // modules/behavior/index.js
 var Behavior = class _Behavior {
   static assertNode(node, where) {
@@ -206,7 +379,10 @@ var StateMachine = class {
   }
 };
 export {
+  ActionSequences,
   BehaviorTree,
+  BreakGauge,
+  RechargingPool,
   StateMachine,
   ACTION_API as action,
   GUARD_API as guard,
