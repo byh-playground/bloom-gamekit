@@ -112,3 +112,34 @@ MotionComparison.render(frames, t, fit["joints"], fit["pixels"], out, "left", mo
 - `render`는 원본과 재투영한 발 위치, 22관절 추정 결과를 `comparison.mp4`와 `comparison.html`로 저장합니다. `MotionComparison.trial(source, network, physics, t, out, frames=frames, strike_side="left")`는 같은 시각으로 표본화한 세 N×105 배열을 비교합니다. `trial.mp4`와 `trial.html`에 영상·학습·물리를 나란히 표시합니다. 영상이 없으면 첫 칸에 원본 클립을 그립니다. 두 결과의 강체 중심 평균 거리(cm)는 `network_cm`과 `physics_cm`입니다. HTML에도 영상이 포함되므로 공유 범위를 확인하세요.
 
 `python -B modules/motion-training/scripts/test_motion_video.py`로 합성 동작의 대상 선택, 결측 처리, 체공, 클립 형식, 프레임 시계와 출력 파일을 확인합니다.
+
+### 두 학습 방식과 물리 재생 비교
+
+루트에서 `npm ci`와 `node project/build.mjs`를 실행합니다. [study.mjs](./scripts/study.mjs)는 표준 입력에서 JSON 하나를 읽고 결과 JSON 하나를 표준 출력으로 보냅니다. 오류는 표준 오류와 종료 코드 1로 알립니다. 로컬에서는 `node modules/motion-training/tests/study.e2e.mjs`로 합성 관절과 강체 한 개짜리 골격을 빠르게 확인할 수 있습니다.
+
+- `solve`에 `MotionVideo.estimate`의 N×22×3 관절을 보냅니다. [solveTwoBone](../kinematics/README.md)에 각 팔다리의 구간별 길이 중앙값과 관측한 굽힘 방향을 전달합니다. 발끝은 발목과 함께 이동합니다. 반환한 N×22×3 배열을 `CapsuleRig.make_clip`에 넘깁니다.
+- `train`은 위 입력 규격대로 만든 임의 골격에 쓸 수 있습니다. 비교용으로 기술 id마다 대표 클립 하나, 클립마다 101개 등간격 자세와 오차를 추적할 강체 인덱스 `effector`(0부터)를 지정합니다. 서로 다른 기술에 같은 목표를 주면 중단합니다. 실제 게임 입력으로 구분되는 축을 고르세요. 선택 설정 `options`에는 seed, latentSize, hz(기본 120), width(기술 수의 4배 이상인 배수, 최대 512)를 넣습니다.
+
+```python
+import json
+import subprocess
+import numpy as np
+
+
+def study(**request):
+    result = subprocess.run(
+        ["node", "modules/motion-training/scripts/study.mjs"],
+        input=json.dumps(request, allow_nan=False), text=True, stdout=subprocess.PIPE, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+joints = np.asarray(study(operation="solve", joints=target["joints"].tolist()))
+clip = CapsuleRig().make_clip(joints, t, "left", clip_id="leap")
+clip["effector"] = effector_index  # rig에서 추적할 강체 번호
+result = study(operation="train", rig=rig, goals=["x", "y", "z"], clips=[clip])
+```
+
+같은 입력으로 진행률 고정(`phase`)과 연속 목표(`continuous`)를 학습하고 각각 SDK 기본 후보로 구동값을 조정합니다. 두 모델을 JSON으로 저장·복원하고, 매번 새 Rapier 월드에서 원본 길이만큼 고정 간격으로 재생합니다. `clips`의 `frames`에는 원본 골격(`source`), 물리 피드백 없이 추론한 자세(`network`), 실제 강체 자세(`physics`)가 같은 101개 시점에 담깁니다. 첫 시점은 초기 자세이고 이후에는 가장 가까운 틱을 사용합니다. `metrics.done`은 원본 종료 시점까지 동작을 마쳤는지 나타냅니다.
+
+별도 촬영분은 학습한 기술 id로 `heldOut` 배열에 넣으세요. 이 배열은 학습과 구동값 조정에서 제외하고 모델 선택에 씁니다. 동일 자세 배열을 두 쪽에 넣으면 중단합니다. `runs`에는 `evaluation`이 가리키는 검증 자료(`heldOut`) 또는 학습 자료 재생(`training`)의 지표가 담깁니다. 기술 선택 정답 수가 높은 쪽을 우선하고, 동률이면 물리 재생의 전체 강체 평균 위치 오차(`body_cm`), 지정 강체 평균 오차(`effector_cm`)가 작은 순서로 `selected`와 `model`을 정합니다. `peak_cm`은 지정 강체의 최대 오차입니다. 일반화 성능을 보고할 때는 후보 선택에도 쓰지 않은 촬영분을 따로 평가하세요.
