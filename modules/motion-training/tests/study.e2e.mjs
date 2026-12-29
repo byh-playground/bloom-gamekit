@@ -55,7 +55,9 @@ assert.deepEqual(
 const WINNER = VALIDATED.runs.find((r) => r.mode === VALIDATED.selected);
 for (const RUN of VALIDATED.runs) {
     assert.equal(RUN.completedCorrect, RUN.metrics.filter((m) => m.done && m.selected === m.id).length);
-    if (RUN.correct === WINNER.correct) assert.ok(WINNER.completedCorrect >= RUN.completedCorrect);
+    if (RUN.correct === WINNER.correct) {
+        assert.ok(WINNER.completedCorrect >= RUN.completedCorrect);
+    }
 }
 assert.equal(WINNER.total, 1);
 assert.equal(WINNER.correct, 1);
