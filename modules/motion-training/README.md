@@ -76,3 +76,13 @@ Node 24, Python 3와 NumPy 2.3.5에서 검증합니다. 루트에서 `npm run mo
 - train_latent(rows, width, steps, query_size=q, condition_size=c, pose_size=p, latent_size=z)는 행마다 질의(q), 점수(1), 진입 자세(p), 조건(c), 직전 자세(p), 다음 자세(p)를 받습니다. seed와 jitter로 초기화와 직전 자세의 잡음을 조절합니다.
 - fit(x, y, width, steps, rng)는 같은 수의 행을 가진 2차원 NumPy 입력과 목표, numpy.random.default_rng로 보조 정책 하나를 학습합니다. 게임은 표본과 정책의 연결을 정의합니다.
 - python -B modules/motion-training/scripts/test_trainer.py로 서로 다른 차원, 재현성, 잘못된 표본 거부를 검사합니다. 기존 연구소의 latent.py는 같은 함수를 호출합니다.
+
+## 영상에서 구분한 동작을 한 모델에 학습하기
+
+한 동작에 한 목표 벡터가 대응하는 경우 `trainMotionController(data, {phaseLocked:true,width:50*data.clips.length,latentSize:32})`를 사용합니다. 폭은 동작 수의 배수이며 전체 512 이하, 동작당 4 이상입니다. 동작 ID와 목표가 각각 고유해야 합니다. 중복 위치를 구별하려면 학습과 호출 양쪽에 방향 등 실제 입력으로 얻을 수 있는 축을 추가합니다.
+
+- 시작 시 같은 척도의 목표 공간에서 가장 가까운 표본을 고릅니다. 동률은 입력 순서로 결정합니다. 정답 ID나 원본 프레임을 재생기에 넘기지 않습니다.
+- 진행률과 동작별 tanh 기저로 잠재 자세를 학습하고 공통 신경망으로 복원합니다. 동작 중 재선택이나 자세 피드백은 없고 물리 구동은 강체 위치와 속도를 계속 읽습니다. 연속 조준과 자세 피드백은 기존 기본 모델을 사용합니다.
+- 오프라인 [몸체 피팅](scripts/body_motion.py)은 NumPy, SciPy, PyTorch를 사용합니다. MediaPipe 33점과 초 단위 시간에 `BodyMotion.clean(world,pixels,scores,times,required)`를 적용합니다. 어깨와 골반은 필수이며 용도별 관절을 추가합니다. 선택 관절 누락은 관측 가중치 0입니다.
+- `BodyMotion.fit`에 자체 22관절 기준 자세(m)를 주거나, 별도로 확보한 [Google GNM v4.0](https://huggingface.co/google/gnm-v4)의 gnm_body.npz를 pickle 없이 열어 `PoseBridge(z,rest).fit_gnm(z,world,pixels,scores,times,device)`를 호출합니다. 결과와 GNM 원본 배열을 반환합니다. 가중치와 인체 모델은 배포하지 않습니다.
+- `PoseBridge(z,rest,native['identity'])`의 to_smpl 및 to_gnm은 몸통 22관절 로컬 회전벡터(rad), 골반 이동과 시간을 교환합니다. +Y 위, +Z 전방입니다. 63/69개 body_pose 외의 회전과 끝 손 슬롯은 보조 배열로 보관합니다. 체형, 메시를 변환하지 않습니다. retarget은 두 다리 IK로 발목을 가동 거리 안에 맞춘 별도 재생용 관절 좌표를 반환합니다. 관절 제한과 접촉 안정성은 소비자가 검증합니다.

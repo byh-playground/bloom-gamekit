@@ -1,10 +1,22 @@
 import * as libm from '../deterministic/libm.generated.js';
-import { MotionFormat, MOTION_VERSION } from './motion-format.js';
+import { PHASE_VERSION, MotionFormat, MOTION_VERSION } from './motion-format.js';
 import { MotionRig } from './motion-rig.js';
 export { createMotionRig, driveMotionRig } from './motion-rig.js';
 
 // 학습기와 독립적으로 배포되는 단일 은닉층 추론기.
 class MotionNetwork {
+    static normalizePose(output) {
+        for (let j = 3; j < output.length; j += 7) {
+            const LEN = Math.hypot(...output.slice(j, j + 4));
+            if (LEN < 1e-8) {
+                throw new RangeError('회전을 복원하지 못했습니다');
+            }
+            for (let k = j; k < j + 4; k++) {
+                output[k] /= LEN;
+            }
+        }
+    }
+
     #mean;
     #scale;
     #hidden;
@@ -195,12 +207,15 @@ export function createLatentMatcher(model) {
 
 /** A model owns no playback state. Each controller tracks one actor. */
 class MotionController {
+    static create(model) {
+        return model.version === PHASE_VERSION ? new PhaseController(model) : new MotionController(model);
+    }
     #model;
     #rig;
     #goals;
     #actions;
     #feedback;
-    #poseSize;
+
     #matcher;
     #duration;
     #rest;
@@ -248,7 +263,7 @@ class MotionController {
         this.#goals = GOALS;
         this.#actions = ACTIONS;
         this.#feedback = FEEDBACK;
-        this.#poseSize = POSE_SIZE;
+
         this.#matcher = new LatentMatcher(model);
         this.#duration = MotionNetwork.checked({ ...model.projector, weights: [model.duration] }, QUERY_SIZE, 1);
         this.#rest = RIG.flatMap((b) => b.rest);
@@ -296,21 +311,72 @@ class MotionController {
             MotionFormat.features(this.#actions, this.#index, goal, PHASE),
         );
         const OUTPUT = this.#matcher.sample(this.#state);
-        for (let j = 3; j < this.#poseSize; j += 7) {
-            const LEN = Math.hypot(...OUTPUT.slice(j, j + 4));
-            if (LEN < 1e-8) {
-                throw new RangeError('회전을 복원하지 못했습니다');
-            }
-            for (let k = j; k < j + 4; k++) {
-                OUTPUT[k] /= LEN;
-            }
-        }
+        MotionNetwork.normalizePose(OUTPUT);
         return { id: this.#actions[this.#index], phase: PHASE, done: this.#elapsed >= this.#durationMs, pose: OUTPUT };
     };
 }
-export function createMotionController(model) {
-    return new MotionController(model);
+
+// A discrete goal selects a learned phase trajectory once at onset. Physics remains dynamic.
+class PhaseController {
+    #model;
+    #stepper;
+    #decoder;
+    #index = -1;
+    #elapsed = 0;
+    constructor(model) {
+        const { rig: RIG, actions: ACTIONS, goals: GOALS, latentSize: Z } = model;
+        MotionFormat.checkRig(RIG);
+        MotionFormat.checkNames(GOALS);
+        MotionFormat.checkNames(ACTIONS);
+        MotionFormat.checkPrototypes(model.prototypes, ACTIONS, GOALS);
+        this.#model = model;
+        this.#stepper = MotionNetwork.checked(model.stepper, ACTIONS.length + GOALS.length + 2, Z);
+        this.#decoder = MotionNetwork.checked(model.decoder, Z, RIG.length * 7);
+    }
+    start = (goal, pose) => {
+        MotionFormat.checkVector(goal, this.#model.goals.length);
+        if (pose) {
+            MotionFormat.checkPose(pose, this.#model.rig.length);
+        }
+        let best = Infinity;
+        for (const [I, P] of this.#model.prototypes.entries()) {
+            const DIST = Math.hypot(...goal.map((v, j) => v - P.goal[j]));
+            if (DIST < best) {
+                best = DIST;
+                this.#index = I;
+            }
+        }
+        if (!Number.isFinite(best)) {
+            throw new RangeError('목표 거리 초과');
+        }
+        this.#elapsed = 0;
+        return {
+            id: this.#model.actions[this.#index],
+            score: -best,
+            durationMs: this.#model.prototypes[this.#index].durationMs,
+        };
+    };
+    step = (dtMs, pose, goal) => {
+        if (this.#index < 0 || !Number.isFinite(dtMs) || dtMs <= 0) {
+            throw new RangeError('동작 시작과 양의 시간 간격이 필요합니다');
+        }
+        if (pose) {
+            MotionFormat.checkPose(pose, this.#model.rig.length);
+        }
+        if (goal !== undefined) {
+            MotionFormat.checkVector(goal, this.#model.goals.length);
+        }
+        const P = this.#model.prototypes[this.#index];
+        this.#elapsed = Math.min(P.durationMs, this.#elapsed + dtMs);
+        const PHASE = this.#elapsed / P.durationMs;
+        const STATE = this.#stepper.infer(MotionFormat.features(this.#model.actions, this.#index, P.goal, PHASE));
+        const OUTPUT = this.#decoder.infer(STATE);
+        MotionNetwork.normalizePose(OUTPUT);
+        return { id: this.#model.actions[this.#index], phase: PHASE, done: PHASE === 1, pose: OUTPUT };
+    };
 }
+const CREATE_MOTION_CONTROLLER = MotionController.create;
+export { CREATE_MOTION_CONTROLLER as createMotionController };
 
 /** Ready-to-drive 3D actor with its own physical feedback and no scene ownership. */
 class MotionActor {
@@ -330,7 +396,7 @@ class MotionActor {
     constructor({ model, world, rapier, three, origin = [0, 0, 0], drive = model.drive ?? {} }) {
         this.#model = model;
         this.#world = world;
-        this.#control = new MotionController(model);
+        this.#control = MotionController.create(model);
         MotionFormat.checkVector(origin, 3);
         this.#offset = new three.Vector3(...origin);
         this.#turn = new three.Quaternion();

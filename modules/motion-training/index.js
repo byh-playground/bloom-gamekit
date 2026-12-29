@@ -1,5 +1,5 @@
 import * as libm from '../deterministic/libm.generated.js';
-import { MOTION_VERSION, MotionFormat } from '../motion-matching/motion-format.js';
+import { PHASE_VERSION, MOTION_VERSION, MotionFormat } from '../motion-matching/motion-format.js';
 
 // 학습마다 고유한 시드의 수열을 사용한다. 은닉층과 샘플링은 이 순서를 공유한다.
 class TrainingSequence {
@@ -31,7 +31,7 @@ class MotionTrainer {
         // Local phase units are gated by action identity, alongside dense state/goal units.
         if (phaseBank) {
             const { count: COUNT, offset: OFFSET } = phaseBank;
-            const PER = Math.min(28, Math.floor((width * 0.7) / COUNT));
+            const PER = phaseBank.locked ? Math.floor(width / COUNT) : Math.min(28, Math.floor((width * 0.7) / COUNT));
             for (let i = 0; i < COUNT; i++) {
                 for (let j = 0; j < PER; j++) {
                     const ROW = HIDDEN[i * PER + j];
@@ -207,7 +207,15 @@ class MotionTrainer {
     /** Train standalone projector, stepper and decoder from equally spaced skeletal samples. */
     static trainMotionController(
         { rig, goals, clips },
-        { seed = 42, width = 128, lambda = 0.0001, latentSize = 12, reward, feedback = 0.25 } = {},
+        {
+            seed = 42,
+            width = 128,
+            lambda = 0.0001,
+            latentSize = 12,
+            reward,
+            phaseLocked = false,
+            feedback = phaseLocked ? 0 : 0.25,
+        } = {},
     ) {
         MotionFormat.checkRig(rig);
         MotionFormat.checkNames(goals);
@@ -230,6 +238,14 @@ class MotionTrainer {
         const RANDOM = new TrainingSequence(seed).next;
         const ACTIONS = Array.from(new Set(clips.map((c) => c.id)));
         MotionFormat.checkNames(ACTIONS);
+        if (phaseLocked) {
+            MotionFormat.checkPrototypes(clips, ACTIONS, goals);
+            if (reward || feedback !== 0 || width < ACTIONS.length * 4 || width % ACTIONS.length) {
+                throw new RangeError(
+                    '진행률 학습에는 동작별 동일한 폭(최소 4), 피드백 0과 고정 선택 기준이 필요합니다',
+                );
+            }
+        }
         const POSES = [];
         const DATA = clips.map((c) => {
             MotionFormat.checkVector(c.goal, goals.length);
@@ -277,6 +293,10 @@ class MotionTrainer {
                 DECODE.push({ x: STATE, y: EX.frames[j] });
                 const PHASE = j / (STATES.length - 1);
                 const F = MotionFormat.features(ACTIONS, I, EX.goal, PHASE);
+                if (phaseLocked) {
+                    STEP.push({ x: F, y: STATE });
+                    continue;
+                }
                 const LAST = STATES[Math.max(0, j - 1)];
                 for (let r = 0; r < 5; r++) {
                     const INPUT = LAST.map(
@@ -285,6 +305,23 @@ class MotionTrainer {
                     STEP.push({ x: [...INPUT, ...F], y: STATE });
                 }
             }
+        }
+        if (phaseLocked) {
+            return {
+                version: PHASE_VERSION,
+                rig: structuredClone(rig),
+                goals: goals.slice(),
+                actions: ACTIONS,
+                prototypes: DATA.map((c) => ({ goal: c.goal.slice(), durationMs: c.durationMs })),
+                latentSize: Z,
+                training: { seed, width, lambda, frames: POSES.length },
+                stepper: MotionTrainer.#fit(STEP, width, lambda, RANDOM, 0.28, {
+                    count: ACTIONS.length,
+                    offset: 0,
+                    locked: true,
+                }),
+                decoder: MotionTrainer.#fit(DECODE, width, lambda, RANDOM, 0.14),
+            };
         }
         // For each goal/action pair use the highest-reward demonstration for that action.
         const GROUPS = ACTIONS.map((id) => DATA.filter((c) => c.id === id));
@@ -358,7 +395,7 @@ class MotionTrainer {
         },
     ) {
         if (
-            model.version !== MOTION_VERSION ||
+            ![MOTION_VERSION, PHASE_VERSION].includes(model.version) ||
             !Array.isArray(clips) ||
             !clips.length ||
             !Array.isArray(candidates) ||
