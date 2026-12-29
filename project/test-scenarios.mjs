@@ -92,6 +92,7 @@ const SUITES = {
         'modules/deterministic/tests/value-codec-typed.mjs',
         'modules/deterministic/tests/graph-codec.mjs',
         'modules/input/tests/axis-codec.mjs',
+        'modules/behavior/tests/combat-flow.mjs',
         'modules/quality/tests/quality.mjs',
         'modules/quality/tests/motion.mjs',
         'project/previews.mjs',

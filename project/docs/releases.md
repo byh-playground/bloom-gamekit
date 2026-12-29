@@ -1,3 +1,9 @@
+## v0.85.0 (2026-12-29)
+
+- [동작 학습](../../modules/motion-training/README.md)의 오프라인 Python 도구에서 영상 관측, 골격 변환과 동기 비교를 지원합니다. Python은 배포 태그에 기록된 소스 커밋으로 고정합니다.
+- [동작 재생](../../modules/motion-matching/README.md)은 기준 동작을 루트 기준 곡선으로 만들고 타격 구간을 조준 제어기에 넘깁니다.
+- [입력](../../modules/input/README.md)의 시간 제한 입력 예약, [행동](../../modules/behavior/README.md)의 연계 선택과 회복·붕괴 계산, [HUD](../../modules/hud/README.md)의 입력별 안내가 추가됐습니다. 피해량, 연계표, 안내 문구는 게임에서 정의합니다.
+
 ## v0.84.0 (2026-12-29)
 
 - motion-training과 motion-matching에서 목표별 진행률 신경망 및 물리 구동 평가를 선택할 수 있습니다. Python 영상 피팅에 필수 관절 설정, GNM Body, 자세 교환과 다리 IK를 추가했습니다.
