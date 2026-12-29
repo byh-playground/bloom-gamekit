@@ -51,6 +51,30 @@ const MODEL = trainMotion(
 
 경기 중에는 [추론 모듈](../motion-matching/README.md)과 저장한 JSON만 사용합니다.
 
+## 새 게임에서 바로 학습하기
+
+[Colab에서 열기](https://colab.research.google.com/github/byh-playground/bloom-gamekit/blob/main/modules/motion-training/colab.ipynb) · [입력 예시](./example.json) · [영상 선정부터 게임 검증까지](https://github.com/byh-playground/bloom-reference/blob/main/knowledge/motion-training.md)
+
+노트북의 기본값 `demo`는 합성 관절로 잽·훅·어퍼컷을 학습합니다. 촬영본이 있으면 `upload`에서 예시를 수정한 JSON 한 개와 영상들을 함께 올립니다. Colab에서는 파일명만 씁니다. 재현하려면 첫 셀의 REF에 이전 실행에서 출력한 GameKit 커밋을 지정합니다.
+
+로컬에서는 GameKit **소스 저장소** 루트와 독립된 Python 3.12 환경, Node 24 이상을 사용합니다. 다른 게임을 받거나 게임의 SDK 버전을 바꿀 필요가 없습니다.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node project/build.mjs
+python -m pip install -r modules/motion-training/requirements.txt
+python -B modules/motion-training/scripts/study.py --demo --out ../boxing-demo
+```
+
+촬영본은 마지막 명령을 `python -B modules/motion-training/scripts/study.py --config ../takes/input.json --out ../trial-01`로 바꿉니다. 영상은 JSON 폴더 아래에 둡니다. 영상 모드에서는 Google의 MediaPipe Heavy 모델을 받아 SHA-256을 확인합니다. 로컬 모델은 `--task 경로`로 지정합니다. 출력 경로는 매번 새로 정합니다.
+
+- `actions`의 동작마다 영문 소문자로 시작하는 고유한 `id`와 훈련 시범 하나를 둡니다. `video`에서 `start`초부터 `duration`초를 `fps`로 읽습니다. `person`은 single, center, left, right 중 선택합니다.
+- `side`는 연기자 기준 left 또는 right입니다. `effector`는 hand 또는 foot입니다. `impact_s`는 잘라낸 구간 시작부터 센 접촉 시각입니다. 생략하면 손이 가장 앞으로 나간 때나 발이 가장 높은 때를 사용하므로 훅처럼 옆으로 치는 기술은 직접 지정하세요.
+- 선택한 쪽을 +Z로 맞춘 뒤 목표는 [전방, 기준 골반 높이 대비 상하, 측면] 미터로 계산합니다. 게임 입력에 맞춘 `goal` 세 값을 직접 지정할 수도 있습니다. 다른 기술의 목표가 같으면 입력으로 구별할 수 없어 중단합니다. `rig`에는 [CapsuleRig](./scripts/motion_retarget.py)의 치수를 미터로 지정합니다. 첫 훈련 시범의 첫 자세가 15개 강체의 기준 자세입니다.
+- 검증 시범은 같은 id로 별도 촬영한 구간을 한 개 더 넣고 `split`을 `heldOut`으로 지정합니다. 학습은 train만 쓰며 heldOut은 후보 선택에 쓰입니다. 독립 평가에는 추가 촬영이 필요합니다.
+
+`report.json`에서 source와 evaluation을 먼저 확인합니다. training 수치는 훈련 동작 재현 오차입니다. 동작별 NPZ는 관측과 IK 결과, dataset.json은 학습 입력, model.json은 후보 모델입니다. MP4와 HTML에서 같은 시각의 입력·신경망·물리를 확인합니다. 영상 모드의 오차 기준은 촬영본에서 복원한 강체 중심입니다. 원본이 담긴 파일은 비공개로 관리하세요. 실제 게임에서는 좌우·거리·높이별로 의도한 동작이 선택되는지, 접촉 시점과 기존 판정이 맞는지 따로 확인합니다.
+
 ## 데이터와 재현
 
 - clips는 고유 id, durationMs, 접촉 진행률 contact(0 초과 1 미만)를 가진 배열입니다. features와 channels는 입력과 자세의 고유 채널명 배열입니다.

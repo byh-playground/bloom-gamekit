@@ -1,5 +1,7 @@
 # bloom-gamekit 작업 지침
 
+동작·발차기·펀치 학습 요청은 [새 게임에서 바로 학습하기](./modules/motion-training/README.md#새-게임에서-바로-학습하기)에서 공통 Colab과 검증 절차를 확인합니다.
+
 - 먼저 [BLOOM Reference 진입 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 읽고 작업 유형·표면별 필수 팩을 로딩합니다. 모든 코드 작성·수정 전 [개발 필수 코어](https://github.com/byh-playground/bloom-reference/blob/main/rules/packs/development-core.md)를 읽으며, Mixin을 다루면 refactor-mixin 팩도 읽습니다. 공통 구조 규칙의 원본은 Reference입니다. 특히 DEV-003 위반(책임별 class, instance/static 구분, IS-A/HAS-A/CAN-BE, 예외 근거)은 diff 검수에서 반려하고 확인한 규칙 ID를 PR에 기록합니다.
 
 - 수정한 저장 정책을 기본 경로로 유지하고 이전 버그를 다시 켜는 옵션이나 폴백을 추가하지 않습니다. [스냅샷 회귀 검사](modules/multiplayer/README.md#저장-횟수-회귀-검사)에 따라 정상 전진의 절대 틱 격자에서 임시 저장하고, 일치하면 추가 저장·재실행 없이 승격합니다. 실제 롤백 중에는 체크섬 경계를 우선해 유효한 확정본 하나까지만 보충하며 재예측 중 임시 저장은 금지합니다. 배포 번들에서 `node modules/multiplayer/tests/star-rollback.e2e.mjs`, `node modules/region-sync/tests/region-sync.e2e.mjs`, `node modules/rollback/tests/confirmed-interval.e2e.mjs`를 검증합니다.

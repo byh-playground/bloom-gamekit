@@ -1,0 +1,41 @@
+{
+    "rig": {
+        "arm": 0.29,
+        "forearm": 0.26
+    },
+    "actions": [
+        {
+            "id": "jab",
+            "video": "jab.mp4",
+            "start": 0,
+            "duration": 1,
+            "fps": 30,
+            "side": "left",
+            "effector": "hand",
+            "person": "single",
+            "impact_s": 0.5
+        },
+        {
+            "id": "hook",
+            "video": "hook.mp4",
+            "start": 0,
+            "duration": 1,
+            "fps": 30,
+            "side": "right",
+            "effector": "hand",
+            "person": "single",
+            "impact_s": 0.5
+        },
+        {
+            "id": "uppercut",
+            "video": "uppercut.mp4",
+            "start": 0,
+            "duration": 1,
+            "fps": 30,
+            "side": "right",
+            "effector": "hand",
+            "person": "single",
+            "impact_s": 0.5
+        }
+    ]
+}

@@ -58,7 +58,7 @@ class CapsuleRig:
         return out
 
 
-    def make_clip(self, joints, times, strike_side, impact_s=None, *, clip_id, lift=None):
+    def make_clip(self, joints, times, strike_side, impact_s=None, *, clip_id, lift=None, effector=5):
         """Return one GameKit motion-training clip. The selected side becomes game +Z."""
         if not isinstance(clip_id, str) or not clip_id.strip():
             raise ValueError("clip_id required")
@@ -139,12 +139,14 @@ class CapsuleRig:
                 raise ValueError("Expected one nonnegative sole height per input frame")
             clearance = np.interp(np.linspace(t[0], t[-1], 101), t, lift)
             frames[:, :, 1] += (clearance - (np.minimum(*soles) - np.min(soles)))[:, None]
-        feet = frames[:, 5, :3]
+        if effector not in (5, 11):
+            raise ValueError('Expected foot (5) or hand (11)')
+        target = frames[:, effector, :3]
         if impact_s is not None and not t[0] <= impact_s <= t[-1]:
             raise ValueError("타격 시점이 추출 구간을 벗어납니다.")
-        index = (np.argmax(feet[:, 1]) if impact_s is None else
+        index = (np.argmax(target[:, 1 if effector == 5 else 0]) if impact_s is None else
                  np.argmin(np.abs(np.linspace(t[0], t[-1], 101) - impact_s)))
-        goal = feet[index].copy()
+        goal = target[index].copy()
         goal[1] -= self.height
         return {
             "id": clip_id,
