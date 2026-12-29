@@ -259,7 +259,21 @@ class DomainOwnership {
     }
 
     static inspectWrite(context, target) {
-        if (target?.type !== 'MemberExpression' || target.object.type !== 'ThisExpression') {
+        if (target?.type !== 'MemberExpression') {
+            return;
+        }
+        if (target.object.type !== 'ThisExpression') {
+            const FIELD = target.computed ? target.property.value : target.property.name;
+            if (['hp', 'health', 'mana', 'stamina', 'poise'].includes(FIELD) && target.object.type === 'Identifier') {
+                let scope = context.sourceCode.getScope(target);
+                while (scope && !scope.set.has(target.object.name)) {
+                    scope = scope.upper;
+                }
+                const PARAM = scope?.set.get(target.object.name)?.defs.find((def) => def.type === 'Parameter');
+                if (PARAM && PARAM.node.parent.type === 'MethodDefinition') {
+                    context.report({ node: target, messageId: 'foreignState' });
+                }
+            }
             return;
         }
         const METHOD = context.sourceCode
@@ -309,6 +323,7 @@ const DOMAIN_OWNERSHIP = {
         type: 'problem',
         schema: [],
         messages: {
+            foreignState: 'DEV-003: 매개변수로 받은 객체의 전투 상태는 소유자 메서드로 변경하세요.',
             owner: 'DEV-003: 도메인 함수는 상태 소유자의 instance method 또는 해당 책임의 static method로 구현하세요. 공개 함수 계약은 소유자에 연결하세요.',
         },
     },
@@ -317,6 +332,11 @@ const DOMAIN_OWNERSHIP = {
             Program: (node) => DomainOwnership.check(context, node),
             AssignmentExpression: (node) => DomainOwnership.inspectWrite(context, node.left),
             UpdateExpression: (node) => DomainOwnership.inspectWrite(context, node.argument),
+            UnaryExpression(node) {
+                if (node.operator === 'delete') {
+                    DomainOwnership.inspectWrite(context, node.argument);
+                }
+            },
             CallExpression(node) {
                 if (DomainOwnership.callable(node.callee) && node.callee.body.type !== 'BlockStatement') {
                     DomainOwnership.checkReturned(context, node.callee.body, node.callee);
