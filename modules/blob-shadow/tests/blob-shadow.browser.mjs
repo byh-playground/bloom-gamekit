@@ -442,6 +442,84 @@ export async function exerciseBlobShadow(page) {
         }
         OUT.mappedError = DEVICE.gl.getError();
         VECTOR.endFrame();
+        const RECEIVER_BATCH = new BATCH_CLASS(DEVICE, {
+            capacity: TILES,
+            depthAware: true,
+            receiverTexture: SLOPE_DEPTH,
+            receiverOnly: true,
+            color: [0, 0, 0],
+        });
+        let missingReceiver = false;
+        try {
+            RECEIVER_BATCH.addActor({ x: 16, y: 16, radius: 10 }, null, [0, 0, 0]);
+        } catch {
+            missingReceiver = true;
+        }
+        RECEIVER_BATCH.begin();
+        for (let tile = 0; tile < TILES; tile++) {
+            const FIRST = tile - (tile % 3);
+            RECEIVER_BATCH.addActor({ x: tile * SIZE + 16, y: 16, radius: 10, squash: 1, alpha: 1 }, null, null, {
+                transform: [1, -1, (FIRST - tile) * SIZE, 240],
+                bounds: [FIRST * SIZE, 0, (FIRST + 1) * SIZE, SIZE],
+                layer: 0,
+            });
+        }
+        VECTOR.beginFrame({ width: 320, height: 240 });
+        DEVICE.bindRenderTarget(DEPTH_POST.target);
+        DEVICE.clear({ color: [0, 0, 0, 1], depth: 1 });
+        SLOPE_SURFACE.draw({
+            vertices: SLOPE_VERTICES,
+            projection: VIEW,
+            colorTexture: SLOPE_COLOR,
+            depthTexture: SLOPE_DEPTH,
+            sample: { transform: [1, -1, 0, 240], bounds: [0, 0, WIDTH, SIZE], layer: 0 },
+        });
+        RECEIVER_BATCH.draw(VIEW);
+        DEVICE.unbindRenderTarget(DEPTH_POST.target);
+        DEPTH_POST.resolve();
+        DEVICE.gl.readPixels(0, 0, 320, 240, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+        OUT.receiverOnly = [];
+        for (let tile = 0; tile < TILES; tile++) {
+            let darker = 0;
+            for (let y = 12; y < 20; y++) {
+                for (let x = 12; x < 20; x++) {
+                    darker += Number(PIXELS[((239 - y) * 320 + tile * SIZE + x) * 4] < 100);
+                }
+            }
+            OUT.receiverOnly.push(darker);
+        }
+        OUT.missingReceiver = missingReceiver;
+        VECTOR.endFrame();
+        // Valid receiver code but absent opaque coverage: cutaway and alpha0.
+        // A farther real plane is still visible and must remain unshadowed.
+        SLOPE_RGBA[(16 * WIDTH + 22) * 4 + 3] = 0;
+        DEVICE.updateTextureLayer(SLOPE_COLOR, 0, { width: WIDTH, height: SIZE, data: SLOPE_RGBA });
+        RECEIVER_BATCH.begin();
+        RECEIVER_BATCH.addActor({ x: 16, y: 16, radius: 12, squash: 1, alpha: 1 }, null, null, {
+            transform: [1, -1, 0, 240],
+            bounds: [0, 0, SIZE, SIZE],
+            layer: 0,
+        });
+        VECTOR.beginFrame({ width: 320, height: 240 });
+        DEVICE.bindRenderTarget(DEPTH_POST.target);
+        DEVICE.clear({ color: [0, 0, 0, 1], depth: 1 });
+        FILL([0.6, 0.6, 0.6, 1], 0.9, 0, 0, 320, 240);
+        VECTOR.depthTest = VECTOR.depthWrite = false;
+        SLOPE_SURFACE.draw({
+            vertices: SLOPE_VERTICES,
+            projection: VIEW,
+            colorTexture: SLOPE_COLOR,
+            depthTexture: SLOPE_DEPTH,
+            aperture: { x: 16, y: 16, radiusX: 4, radiusY: 4, depth: 1, opacity: 0 },
+            sample: { transform: [1, -1, 0, 240], bounds: [0, 0, WIDTH, SIZE], layer: 0 },
+        });
+        RECEIVER_BATCH.draw(VIEW);
+        DEVICE.unbindRenderTarget(DEPTH_POST.target);
+        DEPTH_POST.resolve();
+        OUT.receiverCoverage = [PIXEL(16, 16)[0], PIXEL(22, 16)[0], PIXEL(16, 22)[0]];
+        OUT.receiverError = DEVICE.gl.getError();
+        VECTOR.endFrame();
+        RECEIVER_BATCH.dispose();
         // A second pass with a shifted/scaled viewport and an actual absent
         // support sample. The farther surface remains visible but cannot borrow
         // a receiver depth from a hole or the neighboring atlas tile.
@@ -561,6 +639,13 @@ export async function exerciseBlobShadow(page) {
         'mapped sloped same sample and adjacent code',
     );
     assert.equal(RESULT.mappedError, 0);
+    assert.deepEqual(RESULT.receiverOnly, [64, 0, 0, 64, 0, 0, 64, 0, 0]);
+    assert.equal(RESULT.missingReceiver, true);
+    assert.ok(
+        RESULT.receiverCoverage[0] >= 150 && RESULT.receiverCoverage[1] >= 150 && RESULT.receiverCoverage[2] < 100,
+        JSON.stringify(RESULT.receiverCoverage),
+    );
+    assert.equal(RESULT.receiverError, 0);
     assert.ok(
         RESULT.shiftedMapped[0] >= 150 &&
             RESULT.shiftedMapped[1] < 100 &&

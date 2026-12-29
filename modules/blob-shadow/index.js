@@ -175,6 +175,7 @@ const MIN_VISIBLE_ALPHA = 0.004;
 const INSTANCE_FLOATS = 9;
 const DEPTH_INSTANCE_FLOATS = 13;
 const DEPTH_READ = Object.freeze({ test: true, write: false, func: 'lequal' });
+const RECEIVER_READ = Object.freeze({ test: true, write: false, func: 'equal' });
 const QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
 const VERTEX = `#version 300 es
 precision highp float;
@@ -224,7 +225,14 @@ void main() {
 export class BlobShadowBatch {
     constructor(
         device,
-        { capacity, preset = null, color = [0.012, 0.014, 0.035], depthAware = false, receiverTexture = null } = {},
+        {
+            capacity,
+            preset = null,
+            color = [0.012, 0.014, 0.035],
+            depthAware = false,
+            receiverTexture = null,
+            receiverOnly = false,
+        } = {},
     ) {
         if (!device?.createPipeline || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
@@ -235,7 +243,11 @@ export class BlobShadowBatch {
         if (receiverTexture !== null && (!depthAware || !device.isTextureArray(receiverTexture, 'data'))) {
             throw new TypeError('Mapped shadow requires a raw receiver depth array');
         }
+        if (typeof receiverOnly !== 'boolean' || (receiverOnly && receiverTexture === null)) {
+            throw new TypeError('receiverOnly requires a mapped depth texture');
+        }
         this.receiverTexture = receiverTexture;
+        this.receiverOnly = receiverOnly;
         const LIMIT = capacity ?? preset?.shadowLimit ?? 256;
         if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
             throw new RangeError('capacity must be a positive integer');
@@ -360,6 +372,9 @@ export class BlobShadowBatch {
         this._data[AT + 6] = TINT[2];
         this._data[AT + 7] = BlobShadow.clamp(BlobShadow.finite(shadow.alpha, 'shadow.alpha'), 0, 1);
         this._data[AT + 8] = BlobShadow.clamp(BlobShadow.finite(shadow.softness, 'shadow.softness'), 0, 1);
+        if (this.receiverOnly && receiver === null) {
+            throw new TypeError('Receiver-only shadow requires an actual mapped receiver');
+        }
         if (receiver !== null) {
             DepthSample.validate(receiver, this.receiverTexture);
         }
@@ -444,7 +459,7 @@ export class BlobShadowBatch {
             uniforms: { u_view: view, ...(this.receiverTexture !== null ? { u_receiver: 0 } : {}) },
             ...(this.receiverTexture !== null ? { textures: [this.receiverTexture] } : {}),
             blend: 'source-over',
-            depth: this.depthAware ? DEPTH_READ : false,
+            depth: this.receiverOnly ? RECEIVER_READ : this.depthAware ? DEPTH_READ : false,
         });
         this._drawn += this._count;
         return 1;
