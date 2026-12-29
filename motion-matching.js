@@ -161,7 +161,19 @@ function tanh(x) {
 
 // modules/motion-matching/motion-format.js
 var MOTION_VERSION = "bloom-motion-controller-1";
+var PHASE_VERSION = "bloom-phase-controller-1";
 var MotionFormat = class _MotionFormat {
+  static checkPrototypes(clips, actions, goals) {
+    if (clips.length !== actions.length || new Set(clips.map((c) => JSON.stringify(c.goal))).size !== clips.length) {
+      throw new RangeError("목표와 동작은 일대일이어야 합니다");
+    }
+    for (const CLIP of clips) {
+      _MotionFormat.checkVector(CLIP.goal, goals.length);
+      if (!Number.isFinite(CLIP.durationMs) || CLIP.durationMs <= 0) {
+        throw new RangeError("동작 길이 오류");
+      }
+    }
+  }
   static checkVector(a, n) {
     if (!Array.isArray(a) || a.length !== n || !a.every(Number.isFinite)) {
       throw new TypeError("동작 벡터 길이 또는 수치 오류");
@@ -291,6 +303,17 @@ var DRIVE_MOTION_RIG = MotionRig.driveMotionRig;
 
 // modules/motion-matching/index.js
 var MotionNetwork = class _MotionNetwork {
+  static normalizePose(output) {
+    for (let j = 3; j < output.length; j += 7) {
+      const LEN = Math.hypot(...output.slice(j, j + 4));
+      if (LEN < 1e-8) {
+        throw new RangeError("회전을 복원하지 못했습니다");
+      }
+      for (let k = j; k < j + 4; k++) {
+        output[k] /= LEN;
+      }
+    }
+  }
   #mean;
   #scale;
   #hidden;
@@ -444,13 +467,15 @@ var LatentMatcher = class {
 function createLatentMatcher(model) {
   return new LatentMatcher(model);
 }
-var MotionController = class {
+var MotionController = class _MotionController {
+  static create(model) {
+    return model.version === PHASE_VERSION ? new PhaseController(model) : new _MotionController(model);
+  }
   #model;
   #rig;
   #goals;
   #actions;
   #feedback;
-  #poseSize;
   #matcher;
   #duration;
   #rest;
@@ -490,7 +515,6 @@ var MotionController = class {
     this.#goals = GOALS;
     this.#actions = ACTIONS;
     this.#feedback = FEEDBACK;
-    this.#poseSize = POSE_SIZE;
     this.#matcher = new LatentMatcher(model);
     this.#duration = MotionNetwork.checked({ ...model.projector, weights: [model.duration] }, QUERY_SIZE, 1);
     this.#rest = RIG.flatMap((b) => b.rest);
@@ -538,21 +562,69 @@ var MotionController = class {
       MotionFormat.features(this.#actions, this.#index, goal, PHASE)
     );
     const OUTPUT = this.#matcher.sample(this.#state);
-    for (let j = 3; j < this.#poseSize; j += 7) {
-      const LEN = Math.hypot(...OUTPUT.slice(j, j + 4));
-      if (LEN < 1e-8) {
-        throw new RangeError("회전을 복원하지 못했습니다");
-      }
-      for (let k = j; k < j + 4; k++) {
-        OUTPUT[k] /= LEN;
-      }
-    }
+    MotionNetwork.normalizePose(OUTPUT);
     return { id: this.#actions[this.#index], phase: PHASE, done: this.#elapsed >= this.#durationMs, pose: OUTPUT };
   };
 };
-function createMotionController(model) {
-  return new MotionController(model);
-}
+var PhaseController = class {
+  #model;
+  #stepper;
+  #decoder;
+  #index = -1;
+  #elapsed = 0;
+  constructor(model) {
+    const { rig: RIG, actions: ACTIONS, goals: GOALS, latentSize: Z } = model;
+    MotionFormat.checkRig(RIG);
+    MotionFormat.checkNames(GOALS);
+    MotionFormat.checkNames(ACTIONS);
+    MotionFormat.checkPrototypes(model.prototypes, ACTIONS, GOALS);
+    this.#model = model;
+    this.#stepper = MotionNetwork.checked(model.stepper, ACTIONS.length + GOALS.length + 2, Z);
+    this.#decoder = MotionNetwork.checked(model.decoder, Z, RIG.length * 7);
+  }
+  start(goal, pose) {
+    MotionFormat.checkVector(goal, this.#model.goals.length);
+    if (pose) {
+      MotionFormat.checkPose(pose, this.#model.rig.length);
+    }
+    let best = Infinity;
+    for (const [I, P] of this.#model.prototypes.entries()) {
+      const DIST = Math.hypot(...goal.map((v, j) => v - P.goal[j]));
+      if (DIST < best) {
+        best = DIST;
+        this.#index = I;
+      }
+    }
+    if (!Number.isFinite(best)) {
+      throw new RangeError("목표 거리 초과");
+    }
+    this.#elapsed = 0;
+    return {
+      id: this.#model.actions[this.#index],
+      score: -best,
+      durationMs: this.#model.prototypes[this.#index].durationMs
+    };
+  }
+  step(dtMs, pose, goal) {
+    if (this.#index < 0 || !Number.isFinite(dtMs) || dtMs <= 0) {
+      throw new RangeError("동작 시작과 양의 시간 간격이 필요합니다");
+    }
+    if (pose) {
+      MotionFormat.checkPose(pose, this.#model.rig.length);
+    }
+    if (goal !== void 0) {
+      MotionFormat.checkVector(goal, this.#model.goals.length);
+    }
+    const P = this.#model.prototypes[this.#index];
+    this.#elapsed = Math.min(P.durationMs, this.#elapsed + dtMs);
+    const PHASE = this.#elapsed / P.durationMs;
+    const STATE = this.#stepper.infer(MotionFormat.features(this.#model.actions, this.#index, P.goal, PHASE));
+    const OUTPUT = this.#decoder.infer(STATE);
+    MotionNetwork.normalizePose(OUTPUT);
+    return { id: this.#model.actions[this.#index], phase: PHASE, done: PHASE === 1, pose: OUTPUT };
+  }
+};
+var CREATE_MOTION_CONTROLLER = MotionController.create;
 var MotionActor = class {
   #model;
   #world;
@@ -570,7 +642,7 @@ var MotionActor = class {
   constructor({ model, world, rapier, three, origin = [0, 0, 0], drive = model.drive ?? {} }) {
     this.#model = model;
     this.#world = world;
-    this.#control = new MotionController(model);
+    this.#control = MotionController.create(model);
     MotionFormat.checkVector(origin, 3);
     this.#offset = new three.Vector3(...origin);
     this.#turn = new three.Quaternion();
@@ -633,7 +705,7 @@ export {
   createLatentMatcher,
   createMatcher,
   createMotionActor,
-  createMotionController,
+  CREATE_MOTION_CONTROLLER as createMotionController,
   createMotionNetwork,
   createMotionRig,
   DRIVE_MOTION_RIG as driveMotionRig

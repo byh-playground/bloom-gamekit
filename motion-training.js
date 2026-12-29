@@ -161,7 +161,19 @@ function tanh(x) {
 
 // modules/motion-matching/motion-format.js
 var MOTION_VERSION = "bloom-motion-controller-1";
+var PHASE_VERSION = "bloom-phase-controller-1";
 var MotionFormat = class _MotionFormat {
+  static checkPrototypes(clips, actions, goals) {
+    if (clips.length !== actions.length || new Set(clips.map((c) => JSON.stringify(c.goal))).size !== clips.length) {
+      throw new RangeError("목표와 동작은 일대일이어야 합니다");
+    }
+    for (const CLIP of clips) {
+      _MotionFormat.checkVector(CLIP.goal, goals.length);
+      if (!Number.isFinite(CLIP.durationMs) || CLIP.durationMs <= 0) {
+        throw new RangeError("동작 길이 오류");
+      }
+    }
+  }
   static checkVector(a, n) {
     if (!Array.isArray(a) || a.length !== n || !a.every(Number.isFinite)) {
       throw new TypeError("동작 벡터 길이 또는 수치 오류");
@@ -232,7 +244,7 @@ var MotionTrainer = class _MotionTrainer {
     const HIDDEN = ARRAY(width, () => ARRAY(N + 1, () => (random() * 2 - 1) * amplitude));
     if (phaseBank) {
       const { count: COUNT, offset: OFFSET } = phaseBank;
-      const PER = Math.min(28, Math.floor(width * 0.7 / COUNT));
+      const PER = phaseBank.locked ? Math.floor(width / COUNT) : Math.min(28, Math.floor(width * 0.7 / COUNT));
       for (let i = 0; i < COUNT; i++) {
         for (let j = 0; j < PER; j++) {
           const ROW = HIDDEN[i * PER + j];
@@ -383,7 +395,15 @@ var MotionTrainer = class _MotionTrainer {
     return { center: CENTER, basis: BASIS };
   }
   /** Train standalone projector, stepper and decoder from equally spaced skeletal samples. */
-  static trainMotionController({ rig, goals, clips }, { seed = 42, width = 128, lambda = 1e-4, latentSize = 12, reward, feedback = 0.25 } = {}) {
+  static trainMotionController({ rig, goals, clips }, {
+    seed = 42,
+    width = 128,
+    lambda = 1e-4,
+    latentSize = 12,
+    reward,
+    phaseLocked = false,
+    feedback = phaseLocked ? 0 : 0.25
+  } = {}) {
     MotionFormat.checkRig(rig);
     MotionFormat.checkNames(goals);
     if (!Number.isSafeInteger(seed) || !Number.isInteger(width) || width < 4 || width > 512 || !Number.isFinite(lambda) || lambda <= 0 || !Number.isInteger(latentSize) || latentSize < 1 || latentSize > 128 || !Number.isFinite(feedback) || feedback < 0 || feedback > 1) {
@@ -392,6 +412,14 @@ var MotionTrainer = class _MotionTrainer {
     const RANDOM = new TrainingSequence(seed).next;
     const ACTIONS = Array.from(new Set(clips.map((c) => c.id)));
     MotionFormat.checkNames(ACTIONS);
+    if (phaseLocked) {
+      MotionFormat.checkPrototypes(clips, ACTIONS, goals);
+      if (reward || feedback !== 0 || width < ACTIONS.length * 4 || width % ACTIONS.length) {
+        throw new RangeError(
+          "진행률 학습에는 동작별 동일한 폭(최소 4), 피드백 0과 고정 선택 기준이 필요합니다"
+        );
+      }
+    }
     const POSES = [];
     const DATA = clips.map((c) => {
       MotionFormat.checkVector(c.goal, goals.length);
@@ -432,6 +460,10 @@ var MotionTrainer = class _MotionTrainer {
         DECODE.push({ x: STATE, y: EX.frames[j] });
         const PHASE = j / (STATES.length - 1);
         const F = MotionFormat.features(ACTIONS, I, EX.goal, PHASE);
+        if (phaseLocked) {
+          STEP.push({ x: F, y: STATE });
+          continue;
+        }
         const LAST = STATES[Math.max(0, j - 1)];
         for (let r = 0; r < 5; r++) {
           const INPUT = LAST.map(
@@ -440,6 +472,23 @@ var MotionTrainer = class _MotionTrainer {
           STEP.push({ x: [...INPUT, ...F], y: STATE });
         }
       }
+    }
+    if (phaseLocked) {
+      return {
+        version: PHASE_VERSION,
+        rig: structuredClone(rig),
+        goals: goals.slice(),
+        actions: ACTIONS,
+        prototypes: DATA.map((c) => ({ goal: c.goal.slice(), durationMs: c.durationMs })),
+        latentSize: Z,
+        training: { seed, width, lambda, frames: POSES.length },
+        stepper: _MotionTrainer.#fit(STEP, width, lambda, RANDOM, 0.28, {
+          count: ACTIONS.length,
+          offset: 0,
+          locked: true
+        }),
+        decoder: _MotionTrainer.#fit(DECODE, width, lambda, RANDOM, 0.14)
+      };
     }
     const GROUPS = ACTIONS.map((id) => DATA.filter((c) => c.id === id));
     for (let n = 0; n < Math.max(192, DATA.length * 12); n++) {
@@ -504,7 +553,7 @@ var MotionTrainer = class _MotionTrainer {
       { positionGain: 62, leadMs: 21 }
     ]
   }) {
-    if (model.version !== MOTION_VERSION || !Array.isArray(clips) || !clips.length || !Array.isArray(candidates) || !candidates.length || !Number.isFinite(hz) || hz < 15 || hz > 1e3) {
+    if (![MOTION_VERSION, PHASE_VERSION].includes(model.version) || !Array.isArray(clips) || !clips.length || !Array.isArray(candidates) || !candidates.length || !Number.isFinite(hz) || hz < 15 || hz > 1e3) {
       throw new RangeError("물리 학습 조건 오류");
     }
     const SCORES = [];
