@@ -333,7 +333,7 @@ class PhaseController {
         this.#stepper = MotionNetwork.checked(model.stepper, ACTIONS.length + GOALS.length + 2, Z);
         this.#decoder = MotionNetwork.checked(model.decoder, Z, RIG.length * 7);
     }
-    start = (goal, pose) => {
+    start(goal, pose) {
         MotionFormat.checkVector(goal, this.#model.goals.length);
         if (pose) {
             MotionFormat.checkPose(pose, this.#model.rig.length);
@@ -355,8 +355,8 @@ class PhaseController {
             score: -best,
             durationMs: this.#model.prototypes[this.#index].durationMs,
         };
-    };
-    step = (dtMs, pose, goal) => {
+    }
+    step(dtMs, pose, goal) {
         if (this.#index < 0 || !Number.isFinite(dtMs) || dtMs <= 0) {
             throw new RangeError('동작 시작과 양의 시간 간격이 필요합니다');
         }
@@ -373,7 +373,7 @@ class PhaseController {
         const OUTPUT = this.#decoder.infer(STATE);
         MotionNetwork.normalizePose(OUTPUT);
         return { id: this.#model.actions[this.#index], phase: PHASE, done: PHASE === 1, pose: OUTPUT };
-    };
+    }
 }
 const CREATE_MOTION_CONTROLLER = MotionController.create;
 export { CREATE_MOTION_CONTROLLER as createMotionController };

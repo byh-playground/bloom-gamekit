@@ -20,16 +20,17 @@ class BodyMotion:
             len(times) < 3
             or not np.isfinite(times).all()
             or (np.diff(times) <= 0).any()
+            or not np.allclose(np.diff(times), np.median(np.diff(times)), rtol=1e-4, atol=1e-7)
             or not {11, 12, 23, 24} <= set(required) <= set(MP)
         ):
-            raise ValueError("어깨와 골반 및 증가하는 시간 필요")
+            raise ValueError("어깨와 골반 및 등간격 시간 필요")
         if not all(np.isfinite(x).all() for x in (world, pixels, scores)):
             raise ValueError("유효하지 않은 영상 관절 좌표입니다.")
         for j in MP:
             ok = scores[:, j] >= 0.4
             gaps = np.diff(np.flatnonzero(np.r_[True, ok, True])) - 1
             if j in required and (
-                ok.mean() < 0.7 or gaps.max(initial=0) * (times[1] - times[0]) > 0.25
+                ok.mean() < 0.7 or gaps.max(initial=0) * np.median(np.diff(times)) > 0.25 + 1e-8
             ):
                 raise ValueError(
                     f"랜드마크 {j} 추적 불안정. 발과 몸통이 가리지 않는 전신 영상을 사용하세요."

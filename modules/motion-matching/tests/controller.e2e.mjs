@@ -123,7 +123,11 @@ for (const CLIP of BANK.clips) {
         for (let i = 1; i <= 96; i++) {
             const FRAME = ACTOR.step();
             WORLD.step();
-            error += Math.abs(ACTOR.read()[14] - CLIP.frames[i][14]);
+            error += Math.hypot(
+                ...ACTOR.read()
+                    .slice(14, 17)
+                    .map((v, j) => v - CLIP.frames[i][14 + j]),
+            );
             assert.equal(FRAME.id, CLIP.id);
         }
         assert.ok(error / 96 < 0.09);
