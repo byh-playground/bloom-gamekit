@@ -517,6 +517,8 @@ ctx.endFrame();
 
 ## Mesh depth
 
+- 선택형 실제 framebuffer mask: SurfaceDepthRenderer(device,{capacityVertices, apertureMask:true})에서만 draw({mask:{texture,x,y,width,height,depth,opacity}})를 사용할 수 있습니다. texture는 별도의 살아있는 color RenderTarget, x/y는 활성 framebuffer 좌하단 정수 픽셀 원점, width/height는 해당 target의 실제 사용 영역(할당 용량 이내)입니다. gl_FragCoord로 동일 위치 alpha를 nearest 조회하고 coverage는 [0,1]로 clamp하며 영역 밖은 영향을 받지 않습니다. depth보다 앞선 실제 surface fragment만 opacity*=mix(1,opacity,maskAlpha)를 적용합니다. 완전 불투명 fragment만 기존 opaque pass에서 기록하고 나머지는 기존 translucent read-only pass에서 합성합니다. mask 없음/기존 ellipse 경로는 기존 별도 pipeline 그대로이며 세 번째 texture unit이나 추가 vertex lane을 요구하지 않습니다. mask 생성·실제 물리 occluder 선택·타깃 수명·순서는 호출자 책임입니다. 동일 draw에 ellipse와 mask를 동시에 지정하지 않습니다.
+
 ### SVG non-scaling stroke
 
 vector-asset 컴파일러는 `vector-effect="non-scaling-stroke"`를 mesh 플래그로, stroke의 접선/오프셋 데이터를 기존 11-float 레코드에 보존합니다. 정점 셰이더는 카메라·객체·부품 변환 뒤에 표시된 직선 cap 정점만 논리 CSS 픽셀로 확장하며, 같은 mesh의 다른 fill은 원래 위치를 유지합니다. 기본 framebuffer의 draw는 canvas client 크기를 쓰고, 활성 `WebGLDevice` render target의 draw는 `drawMesh()`에 `strokeViewport: [logicalCssWidth, logicalCssHeight]`를 넘겨야 합니다. target의 물리 크기로는 논리 CSS 크기를 알 수 없으므로 target 뷰포트를 빠뜨리면 예외가 납니다. 컴파일러가 지원하는 도형/cap 범위와 fail-fast 동작은 [vector-assets](../vector-assets/README.md)에 있습니다.

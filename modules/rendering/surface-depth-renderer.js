@@ -60,6 +60,15 @@ void main(){
     fragColor=ink;
 }`;
 
+// Optional true framebuffer-local alpha coverage. This variant does not
+// change the existing ellipse or unmasked shader and binds one extra sampler.
+const MASK_FRAGMENT = SURFACE_FRAGMENT.replace(
+    'uniform vec2 u_cut;',
+    'uniform vec2 u_cut;\nuniform sampler2D u_mask;\nuniform vec4 u_maskRect;',
+).replace(
+    'vec2 delta=(v_position-u_aperture.xy)/u_aperture.zw;\n        if(dot(delta,delta)<1.0)opacity*=u_cut.y;',
+    'vec2 local=floor(gl_FragCoord.xy-u_maskRect.xy);\n        if(all(greaterThanEqual(local,vec2(0.0)))&&all(lessThan(local,u_maskRect.zw))){\n            float coverage=clamp(texelFetch(u_mask,ivec2(local),0).a,0.0,1.0);\n            opacity*=mix(1.0,u_cut.y,coverage);\n        }',
+);
 const STRIDE = 8;
 const OPAQUE_DEPTH = Object.freeze({ test: true, write: true, func: 'lequal' });
 const TRANSLUCENT_DEPTH = Object.freeze({ test: true, write: false, func: 'lequal' });
@@ -71,42 +80,27 @@ const TRANSLUCENT_DEPTH = Object.freeze({ test: true, write: false, func: 'lequa
  * image atlases may be reused. Both arrays remain caller-owned.
  */
 export class SurfaceDepthRenderer {
-    constructor(device, { capacityVertices } = {}) {
+    constructor(device, { capacityVertices, apertureMask = false } = {}) {
         if (!device || device.state !== 'ready' || device.active || device.maxTextures < 2) {
             throw new TypeError('A ready device with two texture units outside a frame is required');
         }
         if (!Number.isSafeInteger(capacityVertices) || capacityVertices < 3 || capacityVertices % 3 !== 0) {
             throw new RangeError('capacityVertices must be a positive multiple of three');
         }
+        if (typeof apertureMask !== 'boolean' || (apertureMask && device.maxTextures < 3)) {
+            throw new TypeError('Masked surface depth requires three texture units');
+        }
         this.device = device;
+        this.maskPipeline = null;
         this.capacityVertices = capacityVertices;
         this.pipeline = null;
         this.buffer = null;
         this.disposed = false;
         try {
-            this.pipeline = device.createPipeline({
-                vertex: SURFACE_VERTEX,
-                fragment: SURFACE_FRAGMENT,
-                stride: STRIDE * 4,
-                attributes: [
-                    { name: 'a_position', size: 2, offset: 0 },
-                    { name: 'a_colorUV', size: 2, offset: 8 },
-                    { name: 'a_depthUV', size: 2, offset: 16 },
-                    { name: 'a_layers', size: 2, offset: 24 },
-                ],
-                uniforms: {
-                    u_projection: 'matrix3fv',
-                    u_color: '1i',
-                    u_depth: '1i',
-                    u_opacity: '1f',
-                    u_opaque: '1i',
-                    u_aperture: '4fv',
-                    u_cut: '2fv',
-                    u_sampleTransform: '4fv',
-                    u_sampleBounds: '4fv',
-                    u_mapped: '1i',
-                },
-            });
+            this.pipeline = device.createPipeline(SurfaceDepthRenderer.pipelineOptions(SURFACE_FRAGMENT, false));
+            if (apertureMask) {
+                this.maskPipeline = device.createPipeline(SurfaceDepthRenderer.pipelineOptions(MASK_FRAGMENT, true));
+            }
             this.buffer = device.createVertexBuffer({ capacityBytes: capacityVertices * STRIDE * 4 });
         } catch (error) {
             this.dispose();
@@ -125,6 +119,7 @@ export class SurfaceDepthRenderer {
             u_sampleBounds: new Float32Array(4),
             u_mapped: 0,
         };
+        this.maskUniforms = this.maskPipeline ? { ...this.uniforms, u_mask: 2, u_maskRect: new Float32Array(4) } : null;
         this.command = {
             pipeline: this.pipeline,
             buffer: this.buffer,
@@ -134,6 +129,33 @@ export class SurfaceDepthRenderer {
             blend: 'source-over',
             depth: OPAQUE_DEPTH,
             stencil: false,
+        };
+    }
+
+    static pipelineOptions(fragment, mask) {
+        return {
+            vertex: SURFACE_VERTEX,
+            fragment,
+            stride: STRIDE * 4,
+            attributes: [
+                { name: 'a_position', size: 2, offset: 0 },
+                { name: 'a_colorUV', size: 2, offset: 8 },
+                { name: 'a_depthUV', size: 2, offset: 16 },
+                { name: 'a_layers', size: 2, offset: 24 },
+            ],
+            uniforms: {
+                u_projection: 'matrix3fv',
+                u_color: '1i',
+                u_depth: '1i',
+                u_opacity: '1f',
+                u_opaque: '1i',
+                u_aperture: '4fv',
+                u_cut: '2fv',
+                u_sampleTransform: '4fv',
+                u_sampleBounds: '4fv',
+                u_mapped: '1i',
+                ...(mask ? { u_mask: '1i', u_maskRect: '4fv' } : {}),
+            },
         };
     }
 
@@ -168,6 +190,7 @@ export class SurfaceDepthRenderer {
         aperture = null,
         stencil = false,
         sample = null,
+        mask = null,
     } = {}) {
         const DEVICE = this.device;
         if (this.disposed || DEVICE.state !== 'ready' || !DEVICE.active || !DEVICE.activeDepthAvailable) {
@@ -193,7 +216,13 @@ export class SurfaceDepthRenderer {
         if ((pass !== 'opaque' && pass !== 'translucent') || !Number.isFinite(opacity) || opacity < 0 || opacity > 1) {
             throw new RangeError('Invalid surface alpha pass');
         }
-        const U = this.uniforms;
+        if (mask !== null && aperture !== null) {
+            throw new TypeError('Choose ellipse or framebuffer mask, not both');
+        }
+        const U = mask === null ? this.uniforms : this.maskUniforms;
+        if (mask !== null) {
+            this.validateMask(mask, U);
+        }
         U.u_mapped = Number(sample !== null);
         if (sample !== null) {
             DepthSample.validate(sample, depthTexture);
@@ -202,6 +231,10 @@ export class SurfaceDepthRenderer {
         }
         U.u_cut[0] = 0;
         U.u_cut[1] = 1;
+        if (mask !== null) {
+            U.u_cut[0] = mask.depth;
+            U.u_cut[1] = mask.opacity;
+        }
         if (aperture !== null) {
             const { x: X, y: Y, radiusX: RX, radiusY: RY, depth: DEPTH, opacity: OPACITY } = aperture;
             if (
@@ -257,6 +290,11 @@ export class SurfaceDepthRenderer {
         U.u_opacity = opacity;
         U.u_opaque = Number(pass === 'opaque');
         this.textures.push(colorTexture, depthTexture);
+        if (mask !== null) {
+            this.textures.push(mask.texture);
+        }
+        this.command.pipeline = mask === null ? this.pipeline : this.maskPipeline;
+        this.command.uniforms = U;
         this.command.count = vertices.length / STRIDE;
         this.command.depth = pass === 'opaque' ? OPAQUE_DEPTH : TRANSLUCENT_DEPTH;
         this.command.stencil = stencil;
@@ -269,12 +307,55 @@ export class SurfaceDepthRenderer {
         }
     }
 
+    validateMask(mask, uniforms) {
+        const DEVICE = this.device,
+            TARGET = DEVICE.activeRenderTarget ?? DEVICE.canvas;
+        if (
+            !this.maskPipeline ||
+            !uniforms ||
+            !DEVICE.renderTargets.has(mask.texture) ||
+            mask.texture === DEVICE.activeRenderTarget
+        ) {
+            throw new TypeError('Masked surface requires a separate live render target');
+        }
+        const { x: X, y: Y, width: WIDTH, height: HEIGHT, depth: DEPTH, opacity: OPACITY } = mask;
+        if (
+            !Number.isSafeInteger(X) ||
+            !Number.isSafeInteger(Y) ||
+            !Number.isSafeInteger(WIDTH) ||
+            !Number.isSafeInteger(HEIGHT) ||
+            X < 0 ||
+            Y < 0 ||
+            WIDTH < 1 ||
+            HEIGHT < 1 ||
+            WIDTH > mask.texture.width ||
+            HEIGHT > mask.texture.height ||
+            X + WIDTH > TARGET.width ||
+            Y + HEIGHT > TARGET.height ||
+            !Number.isFinite(DEPTH) ||
+            DEPTH < 0 ||
+            DEPTH > 1 ||
+            !Number.isFinite(OPACITY) ||
+            OPACITY < 0 ||
+            OPACITY > 1
+        ) {
+            throw new RangeError('Invalid framebuffer aperture mask region');
+        }
+        uniforms.u_maskRect[0] = X;
+        uniforms.u_maskRect[1] = Y;
+        uniforms.u_maskRect[2] = WIDTH;
+        uniforms.u_maskRect[3] = HEIGHT;
+    }
+
     dispose() {
         if (this.disposed) {
             return;
         }
         if (this.device.active) {
             throw new Error('Dispose surface renderer outside a frame');
+        }
+        if (this.maskPipeline) {
+            this.device.deletePipeline(this.maskPipeline);
         }
         if (this.pipeline) {
             this.device.deletePipeline(this.pipeline);

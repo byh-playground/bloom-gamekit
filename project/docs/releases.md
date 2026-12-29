@@ -1,3 +1,7 @@
+## v0.83.2 (2026-12-29)
+
+- [rendering](../../modules/rendering/README.md)의 SurfaceDepthRenderer는 선택형 실제 framebuffer 알파 마스크로 부분 깊이 cutaway를 합성합니다. 기존 ellipse, 마스크 없는 표면, 색상 전용 기본 경로와 불투명 깊이 기록·반투명 read-only 계약은 그대로입니다.
+
 ## v0.83.1 (2026-12-29)
 
 - [rendering](../../modules/rendering/README.md)은 선택형 오프스크린 depth/depth-stencil 타깃과 실제 surface-depth 텍스처 합성을 지원합니다. 색상 전용 타깃과 기존 벡터·스프라이트 경로 기본값은 그대로입니다.
