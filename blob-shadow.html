@@ -88,6 +88,46 @@
     </main>
     <script>
 (() => {
+  // modules/rendering/depth-code.js
+  var DEPTH_CODE_MAX = 16777215;
+  var DepthCode = class _DepthCode {
+    static fromWindow(depth) {
+      if (!Number.isFinite(depth) || depth < 0 || depth > 1) {
+        throw new RangeError("Window depth must be in [0,1]");
+      }
+      return Math.round(depth * DEPTH_CODE_MAX);
+    }
+    static rawFromClip(depth) {
+      if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
+        throw new RangeError("Clip depth must be in [-1,1]");
+      }
+      return (depth + 1) / 2 * DEPTH_CODE_MAX;
+    }
+    static fromClip(depth) {
+      return Math.round(_DepthCode.rawFromClip(depth));
+    }
+  };
+  var DEPTH_SAMPLE_GLSL = `float receiverDepth(highp sampler2DArray source, vec4 transform, vec4 bounds, float layer) {
+    vec2 samplePoint = floor(gl_FragCoord.xy * transform.xy + transform.zw);
+    if (!all(greaterThanEqual(samplePoint, bounds.xy)) || !all(lessThan(samplePoint, bounds.zw))) discard;
+    ivec2 cell = ivec2(samplePoint);
+    vec4 packedSample = texelFetch(source, ivec3(cell,int(layer)), 0);
+    if (packedSample.a < 1.0) discard;
+    return dot(floor(packedSample.rgb*255.0+0.5),vec3(65536.0,256.0,1.0)) / 16777215.0;
+}`;
+  var DepthSample = class {
+    static validate(sample, texture) {
+      if (!sample || !texture || sample.transform?.length !== 4 || sample.bounds?.length !== 4 || Math.fround(sample.transform[0]) === 0 || Math.fround(sample.transform[1]) === 0 || sample.bounds[0] < 0 || sample.bounds[1] < 0 || sample.bounds[2] > texture.width || sample.bounds[3] > texture.height || sample.bounds[0] >= sample.bounds[2] || sample.bounds[1] >= sample.bounds[3] || !Number.isInteger(sample.layer) || sample.layer < 0 || sample.layer >= texture.layers) {
+        throw new RangeError("Invalid framebuffer depth sample region");
+      }
+      for (let i = 0; i < 4; i++) {
+        if (!Number.isFinite(Math.fround(sample.transform[i])) || !Number.isSafeInteger(sample.bounds[i])) {
+          throw new RangeError("Invalid framebuffer depth sample coordinate");
+        }
+      }
+    }
+  };
+
   // modules/blob-shadow/index.js
   var BlobShadow = class _BlobShadow {
     static finite(n, name) {
@@ -223,6 +263,9 @@
   var DRAW_BLOB_SHADOW2_D = BlobShadow.drawBlobShadow2D;
   var MIN_VISIBLE_ALPHA = 4e-3;
   var INSTANCE_FLOATS = 9;
+  var DEPTH_INSTANCE_FLOATS = 13;
+  var DEPTH_READ = Object.freeze({ test: true, write: false, func: "lequal" });
+  var RECEIVER_READ = Object.freeze({ test: true, write: false, func: "equal" });
   var QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
   var VERTEX = `#version 300 es
 precision highp float;
@@ -262,10 +305,28 @@ void main() {
 }
 `;
   var BlobShadowBatch = class {
-    constructor(device, { capacity, preset = null, color = [0.012, 0.014, 0.035] } = {}) {
+    constructor(device, {
+      capacity,
+      preset = null,
+      color = [0.012, 0.014, 0.035],
+      depthAware = false,
+      receiverTexture = null,
+      receiverOnly = false
+    } = {}) {
       if (!device?.createPipeline || device.state !== "ready" || device.active) {
         throw new TypeError("A ready WebGLDevice outside a frame is required");
       }
+      if (typeof depthAware !== "boolean") {
+        throw new TypeError("depthAware must be boolean");
+      }
+      if (receiverTexture !== null && (!depthAware || !device.isTextureArray(receiverTexture, "data"))) {
+        throw new TypeError("Mapped shadow requires a raw receiver depth array");
+      }
+      if (typeof receiverOnly !== "boolean" || receiverOnly && receiverTexture === null) {
+        throw new TypeError("receiverOnly requires a mapped depth texture");
+      }
+      this.receiverTexture = receiverTexture;
+      this.receiverOnly = receiverOnly;
       const LIMIT = capacity ?? preset?.shadowLimit ?? 256;
       if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
         throw new RangeError("capacity must be a positive integer");
@@ -273,7 +334,10 @@ void main() {
       this.device = device;
       this.capacity = LIMIT;
       this.color = BlobShadow.color(color, "color").slice();
-      this._data = new Float32Array(LIMIT * INSTANCE_FLOATS);
+      this.depthAware = depthAware;
+      this._stride = depthAware ? DEPTH_INSTANCE_FLOATS + (receiverTexture !== null ? 9 : 0) : INSTANCE_FLOATS;
+      this._data = new Float32Array(LIMIT * this._stride);
+      this._depthScratch = depthAware ? new Float64Array(3) : null;
       this._count = 0;
       this._dropped = 0;
       this._drawn = 0;
@@ -285,17 +349,50 @@ void main() {
         device.uploadVertices(this._quadBuffer, QUAD);
         this._instanceBuffer = device.createVertexBuffer({ capacityBytes: this._data.byteLength });
         this._pipeline = device.createPipeline({
-          vertex: VERTEX,
-          fragment: FRAGMENT,
+          vertex: depthAware ? (receiverTexture === null ? VERTEX : VERTEX.replace(
+            "in float a_soft;",
+            "in float a_soft;\nin vec4 a_receiverTransform;\nin vec4 a_receiverBounds;\nin float a_receiverLayer;\nflat out vec4 v_receiverTransform;\nflat out vec4 v_receiverBounds;\nflat out float v_receiverLayer;"
+          ).replace(
+            "v_local = a_corner;",
+            "v_local = a_corner; v_receiverTransform=a_receiverTransform; v_receiverBounds=a_receiverBounds; v_receiverLayer=a_receiverLayer;"
+          )).replace(
+            "in float a_soft;",
+            "in float a_soft;\nin vec4 a_depthPlane;\nflat out vec4 v_depthPlane;\nflat out vec2 v_radii;"
+          ).replace(
+            "v_local = a_corner;",
+            "v_local = a_corner; v_depthPlane = a_depthPlane; v_radii = a_shadow.zw;"
+          ) : VERTEX,
+          fragment: depthAware ? (receiverTexture === null ? FRAGMENT : FRAGMENT.replace(
+            "out vec4 fragColor;",
+            "uniform highp sampler2DArray u_receiver;\nflat in vec4 v_receiverTransform;\nflat in vec4 v_receiverBounds;\nflat in float v_receiverLayer;\nout vec4 fragColor;\n" + DEPTH_SAMPLE_GLSL
+          )).replace(
+            "out vec4 fragColor;",
+            "flat in vec4 v_depthPlane;\nflat in vec2 v_radii;\nout vec4 fragColor;"
+          ).replace(
+            "fragColor = vec4(v_tint.rgb * alpha, alpha);",
+            `fragColor = vec4(v_tint.rgb * alpha, alpha);
+    // Integer codes agree exactly with the RGB24 surface decode. Avoid
+    // adding a half to a large Float32 integer (which can round to next code).
+    float rawOffset = v_depthPlane.y + dot(v_depthPlane.zw, v_local * v_radii);
+    float lo = floor(rawOffset);
+    float code = clamp(v_depthPlane.x + lo + float(rawOffset - lo >= 0.5), 0.0, ${DEPTH_CODE_MAX}.0);
+    gl_FragDepth = ${receiverTexture === null ? "" : "v_receiverLayer>=0.0?receiverDepth(u_receiver,v_receiverTransform,v_receiverBounds,v_receiverLayer):"}code / ${DEPTH_CODE_MAX}.0;`
+          ) : FRAGMENT,
           stride: 8,
-          instanceStride: INSTANCE_FLOATS * 4,
+          instanceStride: this._stride * 4,
           attributes: [
             { name: "a_corner", size: 2, offset: 0 },
             { name: "a_shadow", size: 4, offset: 0, source: "instance" },
             { name: "a_tint", size: 4, offset: 16, source: "instance" },
-            { name: "a_soft", size: 1, offset: 32, source: "instance" }
+            { name: "a_soft", size: 1, offset: 32, source: "instance" },
+            ...depthAware ? [{ name: "a_depthPlane", size: 4, offset: 36, source: "instance" }] : [],
+            ...receiverTexture !== null ? [
+              { name: "a_receiverTransform", size: 4, offset: 52, source: "instance" },
+              { name: "a_receiverBounds", size: 4, offset: 68, source: "instance" },
+              { name: "a_receiverLayer", size: 1, offset: 84, source: "instance" }
+            ] : []
           ],
-          uniforms: { u_view: "matrix3fv" }
+          uniforms: { u_view: "matrix3fv", ...receiverTexture !== null ? { u_receiver: "1i" } : {} }
         });
       } catch (error) {
         this.dispose();
@@ -317,7 +414,7 @@ void main() {
      * (false), 예산 초과는 dropped를 세고 false를 돌려준다.
      * color를 넘기면 이 그림자만 선형 [r,g,b]로 바꾼다.
      */
-    add(shadow, color = null) {
+    add(shadow, color = null, depthPlane = null, receiver = null) {
       this._assertUsable();
       if (!shadow?.visible) {
         return false;
@@ -327,7 +424,7 @@ void main() {
         return false;
       }
       const TINT = color === null ? this.color : BlobShadow.color(color, "color");
-      const AT = this._count * INSTANCE_FLOATS;
+      const AT = this._count * this._stride;
       this._data[AT] = BlobShadow.finite(shadow.x, "shadow.x");
       this._data[AT + 1] = BlobShadow.finite(shadow.y, "shadow.y");
       this._data[AT + 2] = BlobShadow.nonNegative(shadow.radiusX, "shadow.radiusX");
@@ -337,12 +434,52 @@ void main() {
       this._data[AT + 6] = TINT[2];
       this._data[AT + 7] = BlobShadow.clamp(BlobShadow.finite(shadow.alpha, "shadow.alpha"), 0, 1);
       this._data[AT + 8] = BlobShadow.clamp(BlobShadow.finite(shadow.softness, "shadow.softness"), 0, 1);
+      if (this.receiverOnly && receiver === null) {
+        throw new TypeError("Receiver-only shadow requires an actual mapped receiver");
+      }
+      if (receiver !== null) {
+        DepthSample.validate(receiver, this.receiverTexture);
+      }
+      if (this.receiverTexture !== null) {
+        this._data[AT + 21] = receiver?.layer ?? -1;
+        if (receiver !== null) {
+          this._data.set(receiver.transform, AT + 13);
+          this._data.set(receiver.bounds, AT + 17);
+        }
+      }
+      if (this.depthAware && receiver === null) {
+        if (!depthPlane || depthPlane.length !== 3) {
+          throw new TypeError("Depth-aware shadow requires [depth, slopeX, slopeY]");
+        }
+        const CENTER = BlobShadow.finite(depthPlane[0], "shadow depth"), SX = BlobShadow.finite(depthPlane[1], "shadow depth slopeX"), SY = BlobShadow.finite(depthPlane[2], "shadow depth slopeY"), SPAN = Math.abs(SX) * shadow.radiusX + Math.abs(SY) * shadow.radiusY;
+        if (CENTER - SPAN < -1 || CENTER + SPAN > 1) {
+          throw new RangeError("Shadow plane exceeds clip-space depth [-1,1]");
+        }
+        const RAW = DepthCode.rawFromClip(CENTER), BASE = Math.floor(RAW);
+        this._data[AT + 9] = BASE;
+        this._data[AT + 10] = RAW - BASE;
+        this._data[AT + 11] = SX * DEPTH_CODE_MAX * 0.5;
+        this._data[AT + 12] = SY * DEPTH_CODE_MAX * 0.5;
+      } else if (!this.depthAware && depthPlane !== null) {
+        throw new Error("Construct a depth-aware shadow batch to supply a plane");
+      }
       this._count += 1;
       return true;
     }
     /** 액터 포즈를 바로 넣는 지름길. 옵션은 blobShadowInto와 같다. */
-    addActor(pose, color = null) {
-      return this.add(BlobShadow.blobShadowInto(pose, this._scratch), color);
+    addActor(pose, color = null, depthPlane = null, receiver = null) {
+      const SHADOW = BlobShadow.blobShadowInto(pose, this._scratch);
+      if (receiver !== null || !this.depthAware || depthPlane === null || !SHADOW.visible) {
+        return this.add(SHADOW, color, depthPlane, receiver);
+      }
+      if (depthPlane.length !== 3) {
+        throw new TypeError("Depth-aware shadow requires [depth, slopeX, slopeY]");
+      }
+      const PLANE = this._depthScratch;
+      PLANE[1] = BlobShadow.finite(depthPlane[1], "shadow depth slopeX");
+      PLANE[2] = BlobShadow.finite(depthPlane[2], "shadow depth slopeY");
+      PLANE[0] = BlobShadow.finite(depthPlane[0], "shadow depth") + PLANE[1] * (SHADOW.x - pose.x) + PLANE[2] * (SHADOW.y - pose.y);
+      return this.add(SHADOW, color, PLANE);
     }
     /**
      * 활성 프레임 안에서 바닥 패스로 그린다. view는 월드→클립 mat3(열 우선
@@ -365,15 +502,17 @@ void main() {
         this.device.uploadVertices(this._quadBuffer, QUAD);
         this._restoreCount = RESTORES;
       }
-      this.device.uploadVertices(this._instanceBuffer, this._data.subarray(0, this._count * INSTANCE_FLOATS));
+      this.device.uploadVertices(this._instanceBuffer, this._data.subarray(0, this._count * this._stride));
       this.device.draw({
         pipeline: this._pipeline,
         buffer: this._quadBuffer,
         instanceBuffer: this._instanceBuffer,
         instances: this._count,
         count: 6,
-        uniforms: { u_view: view },
-        blend: "source-over"
+        uniforms: { u_view: view, ...this.receiverTexture !== null ? { u_receiver: 0 } : {} },
+        ...this.receiverTexture !== null ? { textures: [this.receiverTexture] } : {},
+        blend: "source-over",
+        depth: this.receiverOnly ? RECEIVER_READ : this.depthAware ? DEPTH_READ : false
       });
       this._drawn += this._count;
       return 1;
@@ -1203,6 +1342,7 @@ ${converted}`;
           for (const RECORD of this.renderTargets.values()) {
             RECORD.framebuffer = null;
             RECORD.stencilBuffer = null;
+            RECORD.depthBuffer = null;
             if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported || RECORD.format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
               RECORD.available = false;
               continue;
@@ -1335,6 +1475,12 @@ ${converted}`;
       if (this.state !== "ready") {
         throw new Error(`WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ""}`);
       }
+    }
+    get activeDepthAvailable() {
+      if (!this.activeRenderTarget) {
+        return this.depthAvailable;
+      }
+      return this.renderTargets.get(this.activeRenderTarget)?.depth === true;
     }
     get activeStencilAvailable() {
       if (!this.stencilAvailable) {
@@ -1871,6 +2017,7 @@ ${converted}`;
     _renderTarget(record) {
       const GL = this.gl, PREVIOUS = GL.getParameter(GL.FRAMEBUFFER_BINDING), PREVIOUS_RENDERBUFFER = GL.getParameter(GL.RENDERBUFFER_BINDING), FRAMEBUFFER_LOCAL = GL.createFramebuffer();
       let stencilBuffer = null;
+      let depthBuffer = null;
       if (!FRAMEBUFFER_LOCAL) {
         throw new Error("Render target framebuffer allocation failed");
       }
@@ -1887,7 +2034,25 @@ ${converted}`;
         } else {
           GL.framebufferTexture2D(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0, GL.TEXTURE_2D, record.gpu, 0);
         }
-        if (record.stencil) {
+        if (record.depth) {
+          depthBuffer = GL.createRenderbuffer();
+          if (!depthBuffer) {
+            throw new Error("Render target depth allocation failed");
+          }
+          GL.bindRenderbuffer(GL.RENDERBUFFER, depthBuffer);
+          GL.renderbufferStorage(
+            GL.RENDERBUFFER,
+            record.stencil ? GL.DEPTH24_STENCIL8 : GL.DEPTH_COMPONENT24,
+            record.width,
+            record.height
+          );
+          GL.framebufferRenderbuffer(
+            GL.FRAMEBUFFER,
+            record.stencil ? GL.DEPTH_STENCIL_ATTACHMENT : GL.DEPTH_ATTACHMENT,
+            GL.RENDERBUFFER,
+            depthBuffer
+          );
+        } else if (record.stencil) {
           stencilBuffer = GL.createRenderbuffer();
           if (!stencilBuffer) {
             throw new Error("Render target stencil allocation failed");
@@ -1902,10 +2067,14 @@ ${converted}`;
         }
         record.framebuffer = FRAMEBUFFER_LOCAL;
         record.stencilBuffer = stencilBuffer;
+        record.depthBuffer = depthBuffer;
       } catch (error) {
         GL.deleteFramebuffer(FRAMEBUFFER_LOCAL);
         if (stencilBuffer) {
           GL.deleteRenderbuffer(stencilBuffer);
+        }
+        if (depthBuffer) {
+          GL.deleteRenderbuffer(depthBuffer);
         }
         throw error;
       } finally {
@@ -1913,8 +2082,11 @@ ${converted}`;
         GL.bindRenderbuffer(GL.RENDERBUFFER, PREVIOUS_RENDERBUFFER);
       }
     }
+    _renderTargetBytes(record) {
+      return this._textureBytes(record) + record.width * record.height * (record.depth ? 4 : record.stencil ? 1 : 0);
+    }
     /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
-    createRenderTarget(width, height, { format = "rgba", filter, stencil = false } = {}) {
+    createRenderTarget(width, height, { format = "rgba", filter, stencil = false, depth = false } = {}) {
       this._ready();
       Device.integer(width, "render target width", 1, this.maxTextureSize);
       Device.integer(height, "render target height", 1, this.maxTextureSize);
@@ -1924,6 +2096,9 @@ ${converted}`;
       }
       if (typeof stencil !== "boolean") {
         throw new TypeError("stencil must be boolean");
+      }
+      if (typeof depth !== "boolean") {
+        throw new TypeError("depth must be boolean");
       }
       if (stencil && !this.stencilAvailable) {
         throw new Error("Context has no stencil buffer");
@@ -1946,9 +2121,11 @@ ${converted}`;
         source: null,
         filter,
         stencil,
+        depth,
         gpu: null,
         framebuffer: null,
         stencilBuffer: null,
+        depthBuffer: null,
         available: true
       };
       this._texture(RECORD);
@@ -1962,14 +2139,15 @@ ${converted}`;
       const HANDLE = Object.freeze({
         width,
         height,
-        stencil
+        stencil,
+        ...depth ? { depth: true } : {}
       });
       this.textures.set(HANDLE, RECORD);
       this.renderTargets.set(HANDLE, RECORD);
       this.stats.textureCount = this.textures.size;
       this.stats.renderTargetCount = this.renderTargets.size;
       this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-      this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
+      this.stats.gpuRenderTargetBytes += this._renderTargetBytes(RECORD);
       return HANDLE;
     }
     /**
@@ -2104,13 +2282,16 @@ ${converted}`;
       if (RECORD.stencilBuffer) {
         this.gl.deleteRenderbuffer(RECORD.stencilBuffer);
       }
+      if (RECORD.depthBuffer) {
+        this.gl.deleteRenderbuffer(RECORD.depthBuffer);
+      }
       this.gl.deleteTexture(RECORD.gpu);
       this.renderTargets.delete(handle);
       this.textures.delete(handle);
       this.stats.textureCount = this.textures.size;
       this.stats.renderTargetCount = this.renderTargets.size;
       this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
-      this.stats.gpuRenderTargetBytes -= this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+      this.stats.gpuRenderTargetBytes -= this._renderTargetBytes(RECORD);
       return true;
     }
     createTexture(source, { format = "rgba", premultiplied = false, filter = "linear" } = {}) {
@@ -2303,8 +2484,9 @@ ${converted}`;
         this.deleteTexture(atlas.texture);
       }
     }
-    isTextureArray(handle) {
-      return this._handle(this.textures, handle, "texture").target === "array";
+    isTextureArray(handle, contentKind = null) {
+      const RECORD = this._handle(this.textures, handle, "texture");
+      return RECORD.target === "array" && (contentKind === null || RECORD.contentKind === contentKind);
     }
     /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
     createDataTexture(width, height, { data = null } = {}) {
@@ -2667,7 +2849,7 @@ ${converted}`;
       if (HAS_DEPTH && (typeof DEPTH_TEST !== "boolean" || typeof DEPTH_WRITE !== "boolean")) {
         throw new TypeError("depth.test and depth.write must be booleans");
       }
-      if ((DEPTH_TEST || DEPTH_WRITE) && (this.activeRenderTarget || !this.depthAvailable)) {
+      if ((DEPTH_TEST || DEPTH_WRITE) && !this.activeDepthAvailable) {
         throw new Error("The active framebuffer has no depth attachment");
       }
       if (stencil && !this.activeStencilAvailable) {
@@ -2853,6 +3035,9 @@ ${converted}`;
         GL.deleteFramebuffer(R.framebuffer);
         if (R.stencilBuffer) {
           GL.deleteRenderbuffer(R.stencilBuffer);
+        }
+        if (R.depthBuffer) {
+          GL.deleteRenderbuffer(R.depthBuffer);
         }
       }
       for (const R of this.textures.values()) {
@@ -6188,17 +6373,22 @@ void main() {
      * @param {object} options
      * @param {number} options.width Scene target width in pixels.
      * @param {number} options.height Scene target height in pixels.
+     * @param {boolean} [options.depth=false] Scene-only depth attachment; caller clears depth explicitly.
+     * @param {boolean} [options.stencil=false] Scene-only stencil attachment.
      * @param {boolean} [options.hdr=false] RGBA16F, 8B/pixel vs RGBA8 4B/pixel. 1080p: 15.82 vs 7.91MiB.
      * @param {number} [options.bloomScale=0] 0, 0.25 or 0.5; HDR only. Allocates two scaled RGBA16F targets.
      * PERF: at 1080p quarter resolution costs 1.98MiB, half resolution 7.91MiB (both targets together).
      * All shaders, buffers and targets are created here, outside gameplay. Changing settings never recompiles.
      */
-    constructor(device, { width, height, hdr = false, bloomScale = 0 } = {}) {
+    constructor(device, { width, height, hdr = false, bloomScale = 0, depth = false, stencil = false } = {}) {
       if (!device?.createRenderTarget || device.state !== "ready" || device.active) {
         throw new TypeError("A ready WebGLDevice outside a frame is required");
       }
       if (typeof hdr !== "boolean" || ![0, 0.25, 0.5].includes(bloomScale) || bloomScale > 0 && !hdr) {
         throw new RangeError("Bloom requires HDR and scale 0.25 or 0.5; use 0 to disable");
+      }
+      if (typeof depth !== "boolean" || typeof stencil !== "boolean") {
+        throw new TypeError("depth and stencil must be boolean");
       }
       if (hdr && !device.halfFloatRenderTargetsSupported) {
         throw new Error("HDR requires RGBA16F render target support");
@@ -6216,7 +6406,11 @@ void main() {
       this.pipelines = [];
       this.disposed = false;
       try {
-        this.target = device.createRenderTarget(width, height, { format: hdr ? "rgba16f" : "rgba" });
+        this.target = device.createRenderTarget(width, height, {
+          format: hdr ? "rgba16f" : "rgba",
+          depth,
+          stencil
+        });
         this.buffer = device.createVertexBuffer({ capacityBytes: QUAD3.byteLength });
         device.uploadVertices(this.buffer, QUAD3);
         this.texel = [1 / width, 1 / height];
@@ -6545,6 +6739,50 @@ void main() {
     })
   });
   var MAX_HIGH_BACKING_PIXELS = 25e5;
+
+  // modules/rendering/surface-depth-renderer.js
+  var SURFACE_FRAGMENT = `#version 300 es
+precision highp float;
+uniform highp sampler2DArray u_color;
+uniform highp sampler2DArray u_depth;
+uniform float u_opacity;
+uniform int u_opaque;
+uniform vec4 u_aperture;
+uniform vec2 u_cut;
+uniform vec4 u_sampleTransform;
+uniform vec4 u_sampleBounds;
+uniform int u_mapped;
+in highp vec2 v_position;
+in highp vec2 v_colorUV;
+in highp vec2 v_depthUV;
+flat in highp vec2 v_layers;
+out vec4 fragColor;
+${DEPTH_SAMPLE_GLSL}
+void main(){
+    ivec3 size=textureSize(u_depth,0);
+    ivec2 cell=clamp(ivec2(floor(v_depthUV*vec2(size.xy))),ivec2(0),size.xy-1);
+    float depth;
+    if(u_mapped==1) depth=receiverDepth(u_depth,u_sampleTransform,u_sampleBounds,v_layers.y);
+    else {
+      vec4 packedDepth=texelFetch(u_depth,ivec3(cell,int(v_layers.y)),0);
+      if(packedDepth.a<1.0)discard;
+      vec3 bytes=floor(packedDepth.rgb*255.0+0.5);
+      depth=dot(bytes,vec3(65536.0,256.0,1.0))/${DEPTH_CODE_MAX}.0;
+    }
+    float opacity=u_opacity;
+    if(u_cut.y<1.0&&depth<u_cut.x){
+        vec2 delta=(v_position-u_aperture.xy)/u_aperture.zw;
+        if(dot(delta,delta)<1.0)opacity*=u_cut.y;
+    }
+    vec4 ink=texture(u_color,vec3(v_colorUV,v_layers.x))*opacity;
+    if(ink.a<=0.0)discard;
+    bool opaque=ink.a>=1.0;
+    if(opaque!=(u_opaque==1))discard;
+    gl_FragDepth=depth;
+    fragColor=ink;
+}`;
+  var OPAQUE_DEPTH = Object.freeze({ test: true, write: true, func: "lequal" });
+  var TRANSLUCENT_DEPTH = Object.freeze({ test: true, write: false, func: "lequal" });
 
   // modules/blob-shadow/examples/modules/blob-shadow/examples/index.html
   var BlobShadowDemo = class {
