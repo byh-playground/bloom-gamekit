@@ -173,6 +173,7 @@ class Study {
         const SUMMARY = {
             mode,
             correct: METRICS.filter((m) => m.selected === m.id).length,
+            completedCorrect: METRICS.filter((m) => m.selected === m.id && m.done).length,
             total: METRICS.length,
             body_cm: MEAN('body_cm'),
             effector_cm: MEAN('effector_cm'),
@@ -195,7 +196,11 @@ class Study {
         const RESULTS = ['phase', 'continuous'].map((mode) =>
             Study.candidate(DATA, { width, seed, latentSize, hz }, mode, heldOut),
         );
-        const ORDER = (a, b) => b.correct - a.correct || a.body_cm - b.body_cm || a.effector_cm - b.effector_cm;
+        const ORDER = (a, b) =>
+            b.correct - a.correct ||
+            b.completedCorrect - a.completedCorrect ||
+            a.body_cm - b.body_cm ||
+            a.effector_cm - b.effector_cm;
         const BEST = RESULTS.slice().sort((a, b) => ORDER(a.summary, b.summary))[0];
         return {
             model: BEST.model,
