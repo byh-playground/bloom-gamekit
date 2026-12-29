@@ -1,3 +1,4 @@
+import { exerciseActionHints } from '../../modules/hud/tests/action-hints.browser.mjs';
 import { exerciseFrameMetrics } from '../../modules/debug-tools/tests/frame-metrics.browser.mjs';
 import { exerciseDebugHost } from '../../modules/debug-tools/tests/debug-host.browser.mjs';
 import { exerciseSave } from '../../modules/save/tests/save.browser.mjs';
@@ -1509,6 +1510,7 @@ try {
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
         ['debugHost', exerciseDebugHost],
+        ['actionHints', exerciseActionHints],
         ['save', exerciseSave],
         ['workScheduler', exerciseBudgetedScheduler],
         ['reusableMeshes', (p) => exerciseReusableMeshes(p)],

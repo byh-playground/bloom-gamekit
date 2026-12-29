@@ -2,6 +2,7 @@ import * as libm from '../deterministic/libm.generated.js';
 import { PHASE_VERSION, MotionFormat, MOTION_VERSION } from './motion-format.js';
 import { MotionRig } from './motion-rig.js';
 export { createMotionRig, driveMotionRig } from './motion-rig.js';
+export { MotionTrack } from './motion-track.js';
 
 // 학습기와 독립적으로 배포되는 단일 은닉층 추론기.
 class MotionNetwork {

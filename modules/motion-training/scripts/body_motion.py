@@ -1,7 +1,6 @@
 """MediaPipe to a 22-joint body for one fixed-camera take. No face or hand mesh."""
 
 import numpy as np
-import torch
 from scipy.spatial.transform import Rotation
 
 # SMPL-X pelvis through wrists. Facial joints and fingers are descendants.
@@ -35,14 +34,16 @@ class BodyMotion:
                 raise ValueError(
                     f"랜드마크 {j} 추적 불안정. 발과 몸통이 가리지 않는 전신 영상을 사용하세요."
                 )
-            # Fill short gaps for initialization only; never treat a filled point as measured.
-            if not ok.any():
-                scores[:, j] = 0
-                continue
+            BodyMotion.interpolate(world, pixels, scores, times, j, ok)
+
+    @staticmethod
+    def interpolate(world, pixels, scores, times, j, ok):
+        """Fill coordinates for initialization. Filled points have zero weight."""
+        if ok.any():
             for a in (world, pixels):
                 for c in range(a.shape[-1]):
                     a[~ok, j, c] = np.interp(times[~ok], times[ok], a[ok, j, c])
-            scores[~ok, j] = 0
+        scores[~ok, j] = 0
 
     @staticmethod
     def rest_joints(path):
@@ -67,6 +68,8 @@ class BodyMotion:
 
     @staticmethod
     def rotations(vec):
+        import torch
+
         # Exponential map with a finite derivative at the zero pose.
         a, b, c = vec.unbind(-1)
         z = torch.zeros_like(a)
@@ -83,6 +86,8 @@ class BodyMotion:
     @staticmethod
     def forward(rest, rot):
         # Identical joint-centre kinematics to neutral SMPL-X before surface skinning.
+        import torch
+
         pos = [torch.zeros_like(rot[:, 0, :, 0])]
         orient = [rot[:, 0]]
         for i, parent in enumerate(PARENTS[1:], 1):
@@ -107,6 +112,8 @@ class BodyMotion:
         delta=None,
         arm_angle=1.1,
     ):
+        import torch
+
         # Camera frame: +X screen right, +Y up, +Z toward viewer.
         x = BodyMotion.unit(world[:, 23] - world[:, 24])
         up = world[:, [11, 12]].mean(1) - world[:, [23, 24]].mean(1)

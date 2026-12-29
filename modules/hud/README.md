@@ -8,6 +8,7 @@
 - [쓰는 모양](#쓰는-모양)
 - [쓰지 말아야 할 때](#쓰지-말아야-할-때)
 - [상세](#상세)
+- [상황별 행동 안내](#상황별-행동-안내)
 - [멀티 상태 배지](#멀티-상태-배지)
 - [틱 여유: 보간·무보간 공통](#틱-여유-보간무보간-공통)
 
@@ -15,6 +16,7 @@
 
 - 월드 위치(XYZ)에 있는 대상 위에 이름표·체력 막대 같은 화면 요소를 붙이려고 **화면 좌표를 한 번 투영**하고 싶을 때(`resolveAnchorInto`).
 - 안내 문구를 놓을 후보가 여럿이고 문구가 화면 밖으로 잘리거나 조작 버튼을 가리면 안 될 때(`resolveLabelInto`).
+- 현재 상황에서 누를 수 있는 키와 입력 대기 상태를 기존 레이아웃 안에 표시할 때(`ActionHints`).
 - 그 요소를 DOM으로 두되 움직이는 것만 transform으로 갱신하고 싶을 때(`DOMHud`).
 
 ## 쓰는 모양
@@ -76,6 +78,33 @@ const label = resolveLabelInto(
 Canvas 또는 WebGL 텍스트/geometry adapter는 `paintAnchored(camera,anchor,out,paint)`나 resolveAnchorInto만 사용할 수 있습니다. 게임이 viewport CSS 좌표를 renderer 평면으로 되돌릴 필요가 있으면 camera.screenToPlaneInto를 사용합니다. 별도 projection 수식을 복제하지 않습니다.
 
 Budmori WorldUI의 동일 pose/head/ground 문제와 Rally screen HUD를 기준으로 새로 작성했습니다. 게임의 표현 정책·아트·license는 포함하지 않습니다.
+
+## 상황별 행동 안내
+
+`ActionHints`는 게임이 정한 순서대로 키와 행동을 표시합니다. 블룸 태권도는 연습과 겨루기에서 직전 적중 조합을 넘깁니다. 같은 조합에서 강타 입력이 대기 중이면 강타 행만 바뀌고, 예약이 풀리면 다시 기술명이 보입니다.
+
+```js
+const hints = new ActionHints({
+    root: document.querySelector('#choices'),
+    caption: document.querySelector('#sequence'),
+    actions: [
+        { id: 'light', key: '평' },
+        { id: 'heavy', key: '강' },
+    ],
+    describe: (chain, id, key) => rules.finisher(chain, key)?.label ?? '연계 준비',
+    describeContext: (chain) => chain ?? '첫 발을 맞혀 보세요',
+    pendingText: '입력 대기',
+});
+hints.update('평강'); // 두 선택지 표시
+hints.update('평강', 'heavy'); // 강타 행에 pending 클래스와 대기 문구 표시
+hints.update(); // 연계가 끊기면 안내를 비웁니다.
+hints.dispose();
+```
+
+- `root`에는 각 행동의 `<span><b>키</b>행동</span>`이 들어갑니다. 키와 문구는 모두 텍스트로만 씁니다. 행동 목록은 비어 있을 수 없고 각 `id`와 `key`는 비어 있지 않은 문자열이어야 합니다. ID는 중복할 수 없습니다.
+- 게임은 `update(context, pendingId)`에 표시할 상태를 식별하는 값과 대기 중인 행동 ID 하나를 넘깁니다. 같은 상태와 대기 ID를 다시 넘기면 문구 계산과 DOM 갱신을 생략합니다. 표시 내용이 바뀌면 다른 상태 값을 전달하세요. 활성 상태에서 목록에 없는 대기 ID를 전달하면 오류가 납니다.
+- 처음과 `context`가 `null` 또는 `undefined`일 때는 대기 ID를 무시하고 `root`에 `emptyText`(기본 빈 문자열)만 남깁니다. 행은 다음 표시 때 재사용합니다. 별도 요소 `caption`을 지정하면 `describeContext(context)`가 필요하며, 빈 상태에서는 `null`이 들어갑니다. `describe(context, id, key)`와 `describeContext`는 문자열을 반환해야 합니다.
+- 배치, 입력 처리, 조합 판정, 번역, 스타일은 게임이 맡습니다. 어댑터가 사용하는 동안 두 요소의 자식은 외부에서 바꾸지 마세요. `dispose()`는 기존 자식 노드를 복원합니다. 카메라를 따라 움직이는 문구에는 `DOMHud`를 씁니다.
 
 ## 멀티 상태 배지
 

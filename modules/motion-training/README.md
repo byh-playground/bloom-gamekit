@@ -86,3 +86,29 @@ Node 24, Python 3와 NumPy 2.3.5에서 검증합니다. 루트에서 `npm run mo
 - 오프라인 [몸체 피팅](scripts/body_motion.py)은 NumPy, SciPy, PyTorch를 사용합니다. MediaPipe 33점과 초 단위 시간에 `BodyMotion.clean(world,pixels,scores,times,required)`를 적용합니다. 어깨와 골반은 필수이며 용도별 관절을 추가합니다. 선택 관절 누락은 관측 가중치 0입니다.
 - `BodyMotion.fit`에 자체 22관절 기준 자세(m)를 주거나, 별도로 확보한 [Google GNM v4.0](https://huggingface.co/google/gnm-v4)의 gnm_body.npz를 pickle 없이 열어 `PoseBridge(z,rest).fit_gnm(z,world,pixels,scores,times,device)`를 호출합니다. 결과와 GNM 원본 배열을 반환합니다. 가중치와 인체 모델은 배포하지 않습니다.
 - `PoseBridge(z,rest,native['identity'])`의 to_smpl 및 to_gnm은 몸통 22관절 로컬 회전벡터(rad), 골반 이동과 시간을 교환합니다. +Y 위, +Z 전방입니다. 63/69개 body_pose 외의 회전과 끝 손 슬롯은 보조 배열로 보관합니다. 체형, 메시를 변환하지 않습니다. retarget은 두 다리 IK로 발목을 가동 거리 안에 맞춘 별도 재생용 관절 좌표를 반환합니다. 관절 제한과 접촉 안정성은 소비자가 검증합니다.
+
+## 영상에서 관측한 동작을 학습용 클립으로 만들기
+
+고정 카메라로 촬영한 한 구간을 분석할 때 사용합니다. 다음 예시는 배포된 Python 파일을 같은 폴더에서 불러옵니다. NumPy, SciPy, OpenCV와 H.264 인코더가 있는 FFmpeg가 필요합니다. 실행 파일이 PATH에 없으면 `FFMPEG_BINARY`에 경로를 지정합니다. 영상에서 관절을 찾을 때만 MediaPipe와 [Pose Landmarker 모델](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/python)이 필요합니다. 신체 피팅은 PyTorch를 사용하고 직접 IK 경로에는 PyTorch가 필요 없습니다.
+
+```python
+from body_motion import BodyMotion
+from motion_video import MotionVideo
+from motion_retarget import CapsuleRig
+from motion_compare import MotionComparison
+
+frames, t = MotionVideo.decode(video, start=0, duration=3, fps=30)
+world, uv, score = MotionVideo.detect(frames, t, task, person="single")
+BodyMotion.clean(world, uv, score, t)
+fit = BodyMotion.fit(rest, world, uv, score, t, device="cpu")
+clip = CapsuleRig().make_clip(fit["joints"], t, "left", clip_id="leap")
+MotionComparison.render(frames, t, fit["joints"], fit["pixels"], out, "left", model="BODY")
+```
+
+- `decode`는 원본을 등간격으로 디코딩해 BGR 프레임과 0초에서 시작하는 시간 배열을 돌려줍니다. 비교를 끝낼 때까지 이 배열을 유지하세요. 모든 비교 파일에 소리를 넣지 않습니다.
+- `detect`는 33개 관절의 카메라 기준 위치(m), 영상 위치(px), 신뢰도를 반환합니다. `single`은 사람이 여러 명이면 중단합니다. `left`, `right`, `center`는 매 프레임 화면에서 골반 위치로 대상을 고릅니다. 위치가 바뀌거나 서로 교차하면 다른 사람을 고를 수 있습니다.
+- 직접 IK에는 원본 관측값으로 `target = MotionVideo.estimate(world, uv, score, t)`를 호출합니다. `target["joints"]`가 외부 IK에 줄 22관절 목표입니다. 신뢰도 0.4 이상인 비율이 65% 미만이면 해당 관절에 0.12 기준을 적용합니다. 어깨와 골반은 35% 이상, 필수 관절은 각각 두 점 이상이 필요합니다. 보간한 프레임의 관절 가중치는 `target["confidence"]`에 0으로 남습니다. 앞뒤 착지 구간으로 추정한 발바닥 높이는 `make_clip`의 `lift`에 선택적으로 전달합니다.
+- `CapsuleRig`는 팔다리 길이와 어깨 폭 등을 m로 받습니다. `make_clip`은 시작 골반 방향을 기준으로 정렬하고 지정한 발을 +Z 쪽에 놓습니다. 101개 표본마다 15개 강체의 중심과 xyzw 쿼터니언을 기록합니다. `impact_s`가 없을 때는 해당 발이 가장 높을 때를 목표로 잡습니다. 실제 접촉으로 단정하지 마세요.
+- `render`는 원본과 재투영한 발 위치, 22관절 추정 결과를 `comparison.mp4`와 `comparison.html`로 저장합니다. `MotionComparison.trial(source, network, physics, t, out, frames=frames, strike_side="left")`는 같은 시각으로 표본화한 세 N×105 배열을 비교합니다. `trial.mp4`와 `trial.html`에 영상·학습·물리를 나란히 표시합니다. 영상이 없으면 첫 칸에 원본 클립을 그립니다. 두 결과의 강체 중심 평균 거리(cm)는 `network_cm`과 `physics_cm`입니다. HTML에도 영상이 포함되므로 공유 범위를 확인하세요.
+
+`python -B modules/motion-training/scripts/test_motion_video.py`로 합성 동작의 대상 선택, 결측 처리, 체공, 클립 형식, 프레임 시계와 출력 파일을 확인합니다.
