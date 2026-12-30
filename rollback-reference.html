@@ -360,7 +360,7 @@
       return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.86.0";
+  var VERSION = "0.86.1";
   var RollbackSharedProtocol = class _RollbackSharedProtocol {
     /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
     static beginPacket(type, sequence, tag = 0) {
@@ -2347,8 +2347,8 @@
       this._send(peer, W.finish());
     }
     _sendClock(peer, now, replyTo) {
-      const ID = this._nextSequence();
-      const W = BEGIN_PACKET(TYPE.CLOCK, ID, this._wireTag);
+      const ID2 = this._nextSequence();
+      const W = BEGIN_PACKET(TYPE.CLOCK, ID2, this._wireTag);
       W.u32(this.tick);
       W.i32(this.confirmedTick);
       W.i32(this._through[peer.index]);
@@ -2357,7 +2357,7 @@
       const DATA = W.finish();
       if (this._send(peer, DATA)) {
         if (replyTo === void 0) {
-          peer.pendingPings.set(ID, now);
+          peer.pendingPings.set(ID2, now);
           peer.lastSent = now;
         }
         while (peer.pendingPings.size > 32) {
@@ -3291,17 +3291,17 @@
           throw new Error("resume input suffix shape");
         }
         for (let p = 0; p < this.players.length; p++) {
-          const ID = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK);
-          if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !FRAME_EQUAL(KNOWN, INCOMING)) {
+          const ID2 = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK);
+          if (INCOMING?.playerId !== ID2 || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID2 === this.localPlayerId) || KNOWN && !FRAME_EQUAL(KNOWN, INCOMING)) {
             throw new Error("resume input conflicts with retained agreement");
           }
           for (const COMMAND of INCOMING.commands) {
-            SEQUENCES.set(ID, Math.max(SEQUENCES.get(ID), COMMAND.sequence));
+            SEQUENCES.set(ID2, Math.max(SEQUENCES.get(ID2), COMMAND.sequence));
           }
         }
       }
-      for (const ID of this.players) {
-        if (bootstrap.commandSequences?.[ID] !== SEQUENCES.get(ID)) {
+      for (const ID2 of this.players) {
+        if (bootstrap.commandSequences?.[ID2] !== SEQUENCES.get(ID2)) {
           throw new Error("resume command sequence conflicts with retained agreement");
         }
       }
@@ -3841,8 +3841,8 @@
           inputs: INPUTS
         };
       });
-      for (const [ID, SEQUENCE] of SEQUENCES) {
-        if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID]) {
+      for (const [ID2, SEQUENCE] of SEQUENCES) {
+        if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID2]) {
           throw new Error("bootstrap command sequence boundary mismatch");
         }
       }
@@ -4520,14 +4520,14 @@
         [S.localPlayerId, this.summary(now)],
         ...[...this.peers].map(([id, p]) => [id, p.value])
       ]);
-      for (const ID of S.players) {
-        const STATE = !LIVE.includes(ID) ? "unresponsive" : SUMMARIES.get(ID)?.recovering ? "resynchronizing" : !SUMMARIES.get(ID)?.eligible || !S.activePlayers.includes(ID) ? "suspended" : "active";
-        if (this.states.get(ID) !== STATE) {
-          this.states.set(ID, STATE);
+      for (const ID2 of S.players) {
+        const STATE = !LIVE.includes(ID2) ? "unresponsive" : SUMMARIES.get(ID2)?.recovering ? "resynchronizing" : !SUMMARIES.get(ID2)?.eligible || !S.activePlayers.includes(ID2) ? "suspended" : "active";
+        if (this.states.get(ID2) !== STATE) {
+          this.states.set(ID2, STATE);
           S._event("participant-state", {
-            peerId: ID,
+            peerId: ID2,
             state: STATE,
-            deadlineMs: (this.peers.get(ID)?.at ?? now) + this.config.silenceMs
+            deadlineMs: (this.peers.get(ID2)?.at ?? now) + this.config.silenceMs
           });
         }
       }
@@ -4628,7 +4628,7 @@
         votes = [...round.votes];
       }
       const GROUPS = /* @__PURE__ */ new Map();
-      for (const [ID, V2] of votes) {
+      for (const [ID2, V2] of votes) {
         let byHash = GROUPS.get(V2.tick);
         if (!byHash) {
           byHash = /* @__PURE__ */ new Map();
@@ -4639,7 +4639,7 @@
           ids = [];
           byHash.set(V2.hash, ids);
         }
-        ids.push(ID);
+        ids.push(ID2);
       }
       let majority;
       for (const BY_HASH of GROUPS.values()) {
@@ -5700,8 +5700,8 @@
             });
           }
         });
-        for (const [ID, TRANSPORT] of room.transports) {
-          this._attach(ID, TRANSPORT);
+        for (const [ID2, TRANSPORT] of room.transports) {
+          this._attach(ID2, TRANSPORT);
         }
       }
     }
@@ -5964,11 +5964,11 @@
       if (!SEQUENCES || Object.keys(SEQUENCES).length !== players.length || players.some((id) => !Object.hasOwn(SEQUENCES, id))) {
         throw new Error("room command sequence roster");
       }
-      for (const ID of players) {
-        INTEGER(SEQUENCES[ID], "room command sequence");
+      for (const ID2 of players) {
+        INTEGER(SEQUENCES[ID2], "room command sequence");
       }
-      for (const ID of bootstrap.players) {
-        if (SEQUENCES[ID] !== bootstrap.commandSequences[ID]) {
+      for (const ID2 of bootstrap.players) {
+        if (SEQUENCES[ID2] !== bootstrap.commandSequences[ID2]) {
           throw new Error("room command sequence baseline");
         }
       }
@@ -6049,8 +6049,8 @@
         });
       }
       this.profile = this._core.profile;
-      for (const [ID, LINK] of this._links) {
-        this._attachCore(ID, LINK);
+      for (const [ID2, LINK] of this._links) {
+        this._attachCore(ID2, LINK);
       }
       for (const PAYLOAD of this._pendingBeforeJoin.splice(0)) {
         this._core.queueCommand(PAYLOAD);
@@ -6311,8 +6311,8 @@
       }
     }
     _broadcast(ids, op, detail = {}) {
-      for (const ID of ids) {
-        this._send(ID, op, detail);
+      for (const ID2 of ids) {
+        this._send(ID2, op, detail);
       }
     }
     _flush() {
@@ -6334,8 +6334,8 @@
         throw new Error("membership coordinator busy");
       }
       if (left.includes(this.localPlayerId)) {
-        for (const ID of this._admissionQueue.keys()) {
-          this._send(ID, "reject", {
+        for (const ID2 of this._admissionQueue.keys()) {
+          this._send(ID2, "reject", {
             reason: "coordinator-changing"
           });
         }
@@ -6362,8 +6362,8 @@
         resumingId,
         coordinatorId: PLAYERS.includes(this.coordinatorId) ? this.coordinatorId : PLAYERS[0]
       };
-      for (const ID of joined) {
-        this._send(ID, "welcome", {
+      for (const ID2 of joined) {
+        this._send(ID2, "welcome", {
           epoch: this.epoch,
           players: [...this.players]
         });
@@ -6374,8 +6374,8 @@
         if (this.closed || this.failure || this._transition !== TR) {
           return;
         }
-        for (const [ID, TRANSPORT] of this.room?.transports ?? []) {
-          this._attach(ID, TRANSPORT);
+        for (const [ID2, TRANSPORT] of this.room?.transports ?? []) {
+          this._attach(ID2, TRANSPORT);
         }
         this._broadcast(
           TR.participants.filter((id) => id !== this.localPlayerId),
@@ -6442,8 +6442,8 @@
         if (this.closed || this.failure || this._transition !== TR) {
           return;
         }
-        for (const [ID, TRANSPORT] of this.room?.transports ?? []) {
-          this._attach(ID, TRANSPORT);
+        for (const [ID2, TRANSPORT] of this.room?.transports ?? []) {
+          this._attach(ID2, TRANSPORT);
         }
         if (this._core?.resimulating) {
           this._core.poll();
@@ -6622,9 +6622,9 @@
           const BOOTSTRAP = TR.proposal.joined.length ? this._exportBootstrap({
             tick: TR.target - this.baseTick
           }) : null;
-          for (const ID of TR.participants) {
-            if (TR.proposal.joined.includes(ID)) {
-              this._send(ID, "bootstrap", {
+          for (const ID2 of TR.participants) {
+            if (TR.proposal.joined.includes(ID2)) {
+              this._send(ID2, "bootstrap", {
                 epoch: m.epoch,
                 baseTick: this.baseTick,
                 bootstrap: BOOTSTRAP,
@@ -6632,7 +6632,7 @@
               });
               this._stats.bootstrapBytes += BOOTSTRAP.checkpoint.bytes.length;
             } else {
-              this._send(ID, "install", {
+              this._send(ID2, "install", {
                 epoch: m.epoch,
                 tick: TR.target
               });
@@ -6933,10 +6933,10 @@
         this.players.map((id) => [id, COMMAND_SEQUENCES?.[id] ?? 0])
       );
       if (this._availability) {
-        for (const ID of this._availability.peers.keys()) {
-          if (!this.players.includes(ID)) {
-            this._availability.peers.delete(ID);
-            this._availability.states.delete(ID);
+        for (const ID2 of this._availability.peers.keys()) {
+          if (!this.players.includes(ID2)) {
+            this._availability.peers.delete(ID2);
+            this._availability.states.delete(ID2);
           }
         }
       }
@@ -6948,13 +6948,13 @@
       this._interruptedAt = null;
       this._stats.transitions++;
       this._retireAfter = this.clock() + this.membership.transitionTimeoutMs;
-      for (const ID of tr.proposal.left) {
-        if (ID !== this.localPlayerId) {
-          this._retirePeers.set(ID, this._retireAfter);
+      for (const ID2 of tr.proposal.left) {
+        if (ID2 !== this.localPlayerId) {
+          this._retirePeers.set(ID2, this._retireAfter);
         }
       }
-      for (const ID of this.players) {
-        this._retirePeers.delete(ID);
+      for (const ID2 of this.players) {
+        this._retirePeers.delete(ID2);
       }
       this.room?.setRoster({
         epoch: this.epoch,
@@ -7055,19 +7055,19 @@
           return;
         }
         if (this._core && !this._transition && !this._availability?.round && this.coordinatorId === this.localPlayerId && this.activePlayers.length === this.players.length) {
-          for (const [ID, REQUESTED_AT] of this._admissionQueue) {
-            const LINK = this._links.get(ID);
+          for (const [ID2, REQUESTED_AT] of this._admissionQueue) {
+            const LINK = this._links.get(ID2);
             if (!LINK || now - REQUESTED_AT >= this.membership.transitionTimeoutMs) {
               if (LINK) {
-                this._send(ID, "reject", {
+                this._send(ID2, "reject", {
                   reason: "admission-expired"
                 });
               }
-              this._admissionQueue.delete(ID);
+              this._admissionQueue.delete(ID2);
               continue;
             }
-            this._admissionQueue.delete(ID);
-            this._proposal([ID], [], "join");
+            this._admissionQueue.delete(ID2);
+            this._proposal([ID2], [], "join");
             break;
           }
         }
@@ -7099,9 +7099,9 @@
         if (TR?.availability) {
           this._pulseMembershipPreparation(TR);
         }
-        for (const [ID, LINK] of this._links) {
+        for (const [ID2, LINK] of this._links) {
           if (LINK.incoming && now - LINK.incoming.startedAt >= this.membership.transitionTimeoutMs) {
-            throw new Error("room transfer timeout: " + ID);
+            throw new Error("room transfer timeout: " + ID2);
           }
         }
         for (const LINK of this._links.values()) {
@@ -7127,21 +7127,21 @@
           }
         }
         this._flush();
-        for (const [ID, DEADLINE] of this._retirePeers) {
-          const LINK = this._links.get(ID);
+        for (const [ID2, DEADLINE] of this._retirePeers) {
+          const LINK = this._links.get(ID2);
           if (LINK && LINK.transport.state !== "closed" && LINK.transport.state !== "failed" && now < DEADLINE) {
             continue;
           }
           LINK?.unsubscribe?.();
           LINK?.detachCore?.();
-          this._links.delete(ID);
-          this.room?.disconnect?.(ID);
-          this._retirePeers.delete(ID);
+          this._links.delete(ID2);
+          this.room?.disconnect?.(ID2);
+          this._retirePeers.delete(ID2);
         }
         if (TR && !TR.availability && TR.commitSent && TR.applied && TR.committed.size === TR.participants.length - 1 && this._linksDrained()) {
-          for (const ID of TR.proposal.left) {
-            if (ID !== this.localPlayerId) {
-              this._send(ID, "retire", {
+          for (const ID2 of TR.proposal.left) {
+            if (ID2 !== this.localPlayerId) {
+              this._send(ID2, "retire", {
                 epoch: TR.proposal.epoch
               });
             }
@@ -10140,6 +10140,132 @@
     };
     #subscribeStatus = (listener) => this.#channels.transport.subscribeStatus(listener);
   };
+  var LIFETIME_MS = 3e5;
+  var GUEST_WAIT_MS = 25e3;
+  var CLOCK_SKEW_MS = 6e4;
+  var ID = /^[a-zA-Z0-9_.-]{1,24}$/;
+  var VERSION2 = /^[a-zA-Z0-9_.+-]{1,64}$/;
+  var InviteLink = class _InviteLink {
+    static fail(code = "invalid") {
+      throw Object.assign(new Error("Invite link: " + code), { code });
+    }
+    static page(url) {
+      let page;
+      try {
+        page = new URL(url);
+      } catch {
+        _InviteLink.fail();
+      }
+      if (!["https:", "http:"].includes(page.protocol) || page.username || page.password) {
+        _InviteLink.fail();
+      }
+      return page;
+    }
+    static issue({ url, gameCode, version, mode = "default", map }) {
+      const PAGE = _InviteLink.page(url);
+      if (![gameCode, mode, ...map === void 0 ? [] : [map]].every(
+        (value) => typeof value === "string" && ID.test(value)
+      ) || typeof version !== "string" || !VERSION2.test(version)) {
+        _InviteLink.fail();
+      }
+      const NONCE = Array.from(
+        globalThis.crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, "0")
+      ).join("");
+      PAGE.search = "";
+      PAGE.hash = "invite=" + [gameCode, version, mode, map, Date.now() + LIFETIME_MS, NONCE].join("~");
+      return _InviteLink.parse(PAGE, gameCode, version, "host");
+    }
+    static read({ url, gameCode, version }) {
+      const PAGE = _InviteLink.page(url);
+      if (!/^#invite(?:=|$)/.test(PAGE.hash)) {
+        return null;
+      }
+      return _InviteLink.parse(PAGE, gameCode, version, "join");
+    }
+    static parse(page, gameCode, version, role) {
+      const FIELDS = page.hash.slice("#invite=".length).split("~");
+      const [GAME, BUILD, MODE, MAP, EXPIRY, NONCE] = FIELDS;
+      if (FIELDS.length !== 6 || GAME !== gameCode || !ID.test(GAME) || !VERSION2.test(BUILD) || !ID.test(MODE) || MAP && !ID.test(MAP) || !/^\d{13}$/.test(EXPIRY) || !/^[0-9a-f]{32}$/.test(NONCE)) {
+        _InviteLink.fail();
+      }
+      if (BUILD !== version) {
+        _InviteLink.fail("version");
+      }
+      const EXPIRES_AT = Number(EXPIRY);
+      _InviteLink.remaining(EXPIRES_AT);
+      return Object.freeze({
+        url: page.href,
+        gameCode,
+        version,
+        mode: MODE,
+        map: MAP || void 0,
+        role,
+        expiresAt: EXPIRES_AT,
+        matchId: NONCE
+      });
+    }
+    static remaining(expiresAt) {
+      const LEFT = expiresAt - Date.now();
+      if (!Number.isSafeInteger(LEFT) || LEFT > LIFETIME_MS + CLOCK_SKEW_MS) {
+        _InviteLink.fail();
+      }
+      if (LEFT <= 0) {
+        _InviteLink.fail("expired");
+      }
+      return Math.min(LEFT, LIFETIME_MS);
+    }
+    static async connect({ invite, signal, roomOptions }) {
+      signal?.throwIfAborted();
+      const {
+        gameCode: GAME,
+        version: BUILD,
+        mode: MODE,
+        map: MAP,
+        matchId: NONCE,
+        role: ROLE,
+        expiresAt: EXPIRY
+      } = invite;
+      const LEFT = _InviteLink.remaining(EXPIRY);
+      const ROOM = await createNostrRoom({
+        ...roomOptions,
+        role: ROLE,
+        namespace: ["invite", NONCE, GAME, MODE, MAP].join(":"),
+        room: String(parseInt(NONCE.slice(0, 8), 16) % 1e4).padStart(4, "0"),
+        version: BUILD,
+        collisionCheckMs: 0,
+        timeoutMs: ROLE === "host" ? LEFT : Math.min(LEFT, GUEST_WAIT_MS),
+        signal
+      });
+      return { room: ROOM, matchId: NONCE };
+    }
+    static async share({ invite, title, text, clipboardOnly = false }) {
+      _InviteLink.remaining(invite.expiresAt);
+      const NAV = globalThis.navigator;
+      if (!clipboardOnly && NAV?.share) {
+        try {
+          await NAV.share({ title, text, url: invite.url });
+          return "shared";
+        } catch (error) {
+          if (error.name === "AbortError") {
+            return "cancelled";
+          }
+        }
+      }
+      try {
+        if (NAV?.clipboard?.writeText) {
+          await NAV.clipboard.writeText(invite.url);
+          return "copied";
+        }
+      } catch {
+      }
+      return "manual";
+    }
+  };
+  var CREATE_INVITE_LINK = InviteLink.issue;
+  var READ_INVITE_LINK = InviteLink.read;
+  var CONNECT_INVITE = InviteLink.connect;
+  var SHARE_INVITE = InviteLink.share;
   var STAR_HEADER = 24;
   var STAR_PAYLOAD = CHUNK_SIZE2 - STAR_HEADER;
   var SaveRules = class {
@@ -10506,7 +10632,7 @@
     async open(resume, { namespace, room, onWriteFailure }) {
       const OWNER = this;
       this.#onWriteFailure = onWriteFailure;
-      const { lifetimeMs: LIFETIME_MS, reset: RESET } = RoomResumeIdentityRules.resumeOptions(resume);
+      const { lifetimeMs: LIFETIME_MS2, reset: RESET } = RoomResumeIdentityRules.resumeOptions(resume);
       if (typeof this.#onWriteFailure !== "function") {
         throw new TypeError("resume onWriteFailure");
       }
@@ -10550,7 +10676,7 @@
             id: NOSTR_TO_HEX(NOSTR_PUBLIC_KEY(this.#secret)),
             secret: NOSTR_TO_HEX(this.#secret),
             createdAt: NOW,
-            expiresAt: NOW + LIFETIME_MS,
+            expiresAt: NOW + LIFETIME_MS2,
             sessionId: null,
             coordinatorId: null,
             epoch: 0,
@@ -10983,11 +11109,11 @@
       }
       this.#interval = setInterval(() => {
         const NOW = NOW_MS2();
-        for (const [ID, UNTIL] of this.#candidates) {
-          if (UNTIL <= NOW && !this.#players.includes(ID)) {
-            this.#candidates.delete(ID);
-            this.#incarnations.delete(ID);
-            const LINK = this.#links.get(ID);
+        for (const [ID2, UNTIL] of this.#candidates) {
+          if (UNTIL <= NOW && !this.#players.includes(ID2)) {
+            this.#candidates.delete(ID2);
+            this.#incarnations.delete(ID2);
+            const LINK = this.#links.get(ID2);
             if (LINK) {
               this.#destroyLink(LINK, "dynamic admission timeout");
             }
@@ -11369,10 +11495,10 @@
       if (!value || typeof value !== "object") {
         return;
       }
-      for (const ID of next) {
-        if (ID !== this.#self && DynamicRoom.validId(value[ID])) {
-          if (!this.#links.has(ID) || !this.#incarnations.has(ID)) {
-            this.#incarnations.set(ID, value[ID]);
+      for (const ID2 of next) {
+        if (ID2 !== this.#self && DynamicRoom.validId(value[ID2])) {
+          if (!this.#links.has(ID2) || !this.#incarnations.has(ID2)) {
+            this.#incarnations.set(ID2, value[ID2]);
           }
         }
       }
@@ -11667,14 +11793,14 @@
       this.#meshPlayers = new Set(NEXT);
       this.#meshUntil = Infinity;
       this.#invitation = null;
-      for (const ID of this.#candidates.keys()) {
-        if (NEXT.includes(ID)) {
-          this.#candidates.delete(ID);
+      for (const ID2 of this.#candidates.keys()) {
+        if (NEXT.includes(ID2)) {
+          this.#candidates.delete(ID2);
         }
       }
-      for (const ID of this.#incarnations.keys()) {
-        if (ID !== this.#self && !NEXT.includes(ID) && !this.#links.has(ID) && !this.#candidates.has(ID)) {
-          this.#incarnations.delete(ID);
+      for (const ID2 of this.#incarnations.keys()) {
+        if (ID2 !== this.#self && !NEXT.includes(ID2) && !this.#links.has(ID2) && !this.#candidates.has(ID2)) {
+          this.#incarnations.delete(ID2);
         }
       }
       this.#saveResume();
@@ -11901,9 +12027,9 @@
         this.#acceptIncarnations(M.peerIncarnations, next);
         this.#meshPlayers = new Set(next);
         this.#meshUntil = NOW_MS2() + this.#peerTimeoutMs;
-        for (const ID of next) {
-          if (ID !== this.#self) {
-            this.#ensurePeer(ID).catch(() => {
+        for (const ID2 of next) {
+          if (ID2 !== this.#self) {
+            this.#ensurePeer(ID2).catch(() => {
             });
           }
         }
@@ -12436,16 +12562,16 @@
     }
     #prune() {
       const NOW = Date.now();
-      for (const [ID, LEASE] of this.#directory) {
+      for (const [ID2, LEASE] of this.#directory) {
         if ((LEASE.refreshUntil ?? LEASE.expiresAt) <= NOW) {
-          this.#directory.delete(ID);
+          this.#directory.delete(ID2);
         }
       }
-      for (const [ID, SEAT] of this.#reservations) {
-        if (!this.#room || this.#room.players.includes(ID) || SEAT.expiresAt <= NOW || this.#room.coordinatorId !== this.#room.localPlayerId) {
-          this.#reservations.delete(ID);
-          if (this.#room && !this.#room.players.includes(ID)) {
-            this.#room.disconnect(ID);
+      for (const [ID2, SEAT] of this.#reservations) {
+        if (!this.#room || this.#room.players.includes(ID2) || SEAT.expiresAt <= NOW || this.#room.coordinatorId !== this.#room.localPlayerId) {
+          this.#reservations.delete(ID2);
+          if (this.#room && !this.#room.players.includes(ID2)) {
+            this.#room.disconnect(ID2);
           }
         }
       }
@@ -13448,12 +13574,12 @@
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         return null;
       }
-      const { displayId: ID } = value;
-      if (!_GuestProfileRules.isDisplayId(ID)) {
+      const { displayId: ID2 } = value;
+      if (!_GuestProfileRules.isDisplayId(ID2)) {
         return null;
       }
       const NICKNAME = _GuestProfileRules.cleanNickname(value.nickname);
-      return NICKNAME === null ? null : Object.freeze({ displayId: ID, nickname: NICKNAME });
+      return NICKNAME === null ? null : Object.freeze({ displayId: ID2, nickname: NICKNAME });
     }
     static browserStorage() {
       try {
@@ -15851,11 +15977,11 @@
       if (!delayMs) {
         return;
       }
-      for (const [ID, OLD] of previous) {
-        if (!next.has(ID)) {
+      for (const [ID2, OLD] of previous) {
+        if (!next.has(ID2)) {
           const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
           if (nowMs - delayMs < REMOVED_AT) {
-            next.set(ID, {
+            next.set(ID2, {
               ...OLD,
               removedAt: REMOVED_AT
             });
@@ -17213,9 +17339,9 @@
       }
       this.#frameSerial++;
       this.#previewSelection = NEXT;
-      for (const ID of this.#preview.keys()) {
-        if (!NEXT.has(ID) || NEXT.get(ID) !== this.#preview.get(ID).generation) {
-          this.#preview.delete(ID);
+      for (const ID2 of this.#preview.keys()) {
+        if (!NEXT.has(ID2) || NEXT.get(ID2) !== this.#preview.get(ID2).generation) {
+          this.#preview.delete(ID2);
         }
       }
     }
@@ -17228,21 +17354,21 @@
     releasePreview(nowMs) {
       nowMs = this.#clock(nowMs);
       if (this.#delayMs) {
-        for (const [ID, PREVIEW] of this.#preview) {
+        for (const [ID2, PREVIEW] of this.#preview) {
           if (PREVIEW.releaseAt !== void 0) {
             continue;
           }
-          const TRACK = this.#tracks.get(ID);
+          const TRACK = this.#tracks.get(ID2);
           if (!TRACK || TRACK.generation !== PREVIEW.generation) {
             continue;
           }
-          const PAUSED = this.#pausedView?.items.get(ID), FROZEN = PAUSED?.generation === PREVIEW.generation ? CAPTURE_RENDER_DATA(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
+          const PAUSED = this.#pausedView?.items.get(ID2), FROZEN = PAUSED?.generation === PREVIEW.generation ? CAPTURE_RENDER_DATA(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
           INFER_STATE_RESETS(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
           for (const I of RESET) {
             FROM[I] = TRACK.target.values[I];
           }
           const DISPLAY_TIME = this.#playhead ? this.#displayTime(nowMs) : null, RELEASE_AT = this.#playhead ? Infinity : Math.max(nowMs, this.#origin + TRACK.timeMs + this.#delayMs), START = this.#playhead ? DISPLAY_TIME : nowMs, END = this.#playhead ? Math.max(DISPLAY_TIME, TRACK.timeMs) : RELEASE_AT;
-          this.#preview.set(ID, {
+          this.#preview.set(ID2, {
             ...PREVIEW,
             from: FROM,
             target: TRACK.target,
@@ -17257,8 +17383,8 @@
         this.#now = nowMs;
         return;
       }
-      for (const [ID, PREVIEW] of this.#preview) {
-        const TRACK = this.#tracks.get(ID);
+      for (const [ID2, PREVIEW] of this.#preview) {
+        const TRACK = this.#tracks.get(ID2);
         if (!TRACK || TRACK.generation !== PREVIEW.generation) {
           continue;
         }
@@ -17898,8 +18024,8 @@
         forEach: (visit) => {
           CHECK();
           if (this.#pausedView) {
-            for (const [ID, ITEM] of this.#pausedView.items) {
-              visit(ITEM.model, ID, ITEM.generation);
+            for (const [ID2, ITEM] of this.#pausedView.items) {
+              visit(ITEM.model, ID2, ITEM.generation);
             }
             return;
           }
@@ -21366,20 +21492,20 @@
         if (KNOWN !== void 0) {
           return { [TAG]: "r", id: KNOWN };
         }
-        const ID = nextId++;
-        IDS.set(value, ID);
+        const ID2 = nextId++;
+        IDS.set(value, ID2);
         if (Array.isArray(value)) {
-          return { [TAG]: "a", id: ID, items: value.map(encode) };
+          return { [TAG]: "a", id: ID2, items: value.map(encode) };
         }
         if (value instanceof Map) {
           return {
             [TAG]: "m",
-            id: ID,
+            id: ID2,
             entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)])
           };
         }
         if (value instanceof Set) {
-          return { [TAG]: "s", id: ID, items: Array.from(value, encode) };
+          return { [TAG]: "s", id: ID2, items: Array.from(value, encode) };
         }
         if (!_GraphCodec.isPlainObject(value)) {
           throw new TypeError("State graph only encodes plain objects, arrays, Maps, Sets");
@@ -21392,7 +21518,7 @@
           }
           FIELDS[KEY] = encode(SOURCE[KEY]);
         }
-        return { [TAG]: "o", id: ID, fields: FIELDS };
+        return { [TAG]: "o", id: ID2, fields: FIELDS };
       }
       return encode(root);
     }
@@ -21563,14 +21689,14 @@
       world.tick = change.tick;
       world.epoch = change.epoch;
       world.players = [...change.players];
-      for (const ID of change.left) {
-        delete world.actors[ID];
-        delete world.counts[ID];
+      for (const ID2 of change.left) {
+        delete world.actors[ID2];
+        delete world.counts[ID2];
       }
-      for (const ID of change.joined) {
-        const INDEX = world.players.indexOf(ID);
-        world.actors[ID] = {
-          id: ID,
+      for (const ID2 of change.joined) {
+        const INDEX = world.players.indexOf(ID2);
+        world.actors[ID2] = {
+          id: ID2,
           generation: change.epoch,
           x: INDEX ? 540 : 180,
           y: INDEX ? 200 : 80,
@@ -21581,7 +21707,7 @@
           shotGeneration: 0,
           teleportSerial: 0
         };
-        world.counts[ID] = {
+        world.counts[ID2] = {
           dash: 0,
           fire: 0,
           spark: 0,
@@ -22149,13 +22275,13 @@
     };
     #installPeer = (room, tps) => {
       const OWNER = this;
-      const STEP_MS = 1e3 / tps, ID = room.localPlayerId, DEVICE = {
+      const STEP_MS = 1e3 / tps, ID2 = room.localPlayerId, DEVICE = {
         axis: 0,
         commands: []
       };
-      this.#devices.set(ID, DEVICE);
+      this.#devices.set(ID2, DEVICE);
       const PEER = {
-        id: ID,
+        id: ID2,
         room,
         tps,
         stepMs: STEP_MS,
@@ -22267,7 +22393,7 @@
         maxPendingInputs: 16,
         captureSnapshot: SNAPSHOT,
         cloneSnapshot: (b) => b.slice(),
-        isActive: (fork) => !!fork.world.actors[ID]?.action,
+        isActive: (fork) => !!fork.world.actors[ID2]?.action,
         createFork(bytes) {
           let world = CODEC.decode(bytes);
           return {
@@ -22284,7 +22410,7 @@
                   tick: context.tick,
                   inputs: [
                     {
-                      playerId: ID,
+                      playerId: ID2,
                       input,
                       commands: context.commands
                     }
@@ -22296,10 +22422,10 @@
           };
         },
         readEntities: (fork) => {
-          const A = fork.world.actors[ID];
+          const A = fork.world.actors[ID2];
           return A ? [
             {
-              id: "actor:" + ID,
+              id: "actor:" + ID2,
               generation: A.generation,
               source: A,
               type: Actor
@@ -22456,20 +22582,20 @@
       this.#ctx.translate(0, 28);
       this.#ctx.strokeStyle = "#33455d";
       this.#ctx.strokeRect(15, 15, WIDTH - 30, HEIGHT - 30);
-      for (const [ID, { m: M, g: G }] of MODELS) {
+      for (const [ID2, { m: M, g: G }] of MODELS) {
         if (![M.x, M.y, M.z, M.angle].every(Number.isFinite)) {
           throw Error("Non-finite frame pose");
         }
-        if (FRAME.sample(ID, G) !== M || FRAME.modelFor(M) !== M) {
+        if (FRAME.sample(ID2, G) !== M || FRAME.modelFor(M) !== M) {
           throw Error("Mixed display frame");
         }
-        const RADIUS = ID.startsWith("actor:") ? 13 : 5;
-        if (ID.startsWith("shot:")) {
+        const RADIUS = ID2.startsWith("actor:") ? 13 : 5;
+        if (ID2.startsWith("shot:")) {
           peer.stats.projectileFrames++;
-          if (!peer.game.world.shots.some((s) => s.id === ID && s.generation === G)) {
+          if (!peer.game.world.shots.some((s) => s.id === ID2 && s.generation === G)) {
             peer.stats.retainedFrames++;
           }
-          FRAME.pathInto(ID, G, PATH);
+          FRAME.pathInto(ID2, G, PATH);
           this.#ctx.strokeStyle = M.color + "66";
           this.#ctx.beginPath();
           PATH.forEach((p, i) => i ? this.#ctx.lineTo(p.x, p.y) : this.#ctx.moveTo(p.x, p.y));
@@ -22569,8 +22695,8 @@
       this.#animation = requestAnimationFrame(this.#render);
     };
     #controls(running) {
-      for (const ID of ["mode", "tps", "room-input", "start"]) {
-        this.#dollar(ID).disabled = running;
+      for (const ID2 of ["mode", "tps", "room-input", "start"]) {
+        this.#dollar(ID2).disabled = running;
       }
       this.#dollar("stop").disabled = !running;
       document.querySelectorAll("[data-command], [data-axis], #compare, #delay").forEach((e) => e.disabled = !running);
