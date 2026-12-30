@@ -41,7 +41,7 @@ room.transport.subscribe((packet) => {
 
 WebRTC 바이너리 전송과 Nostr 방·시그널링을 제공합니다. 게임 상태와 세션을 만들지 않습니다.
 
-공개 API: `WebRTCTransport, createWebRTCPeer, createNostrRoom, createLocalSignaler, createNostrGroupRoom, createNostrDynamicRoom, createNostrPublicRoom, createNostrSignaler, nostrCrypto, createStarTransports, createWebSocketTransport, createWorkerWebSocket`. 외부 import가 없는 `dist/transport.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
+공개 API: `WebRTCTransport, createWebRTCPeer, createNostrRoom, createLocalSignaler, createNostrGroupRoom, groupInvite, findGroupRoom, createNostrDynamicRoom, createNostrPublicRoom, createNostrSignaler, nostrCrypto, createStarTransports, createWebSocketTransport, createWorkerWebSocket`. 외부 import가 없는 `dist/transport.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
 
 기존 rollback-netcode의 동일 함수를 책임별로 이동했습니다. [공개 타입](./index.d.ts), [개발 계약](../rollback/CONTRACT.md), [상세 사용법과 이전](../rollback/docs/api-migration.md)을 따릅니다. 이 모듈은 게임 규칙·권위 상태를 정의하지 않습니다.
 
@@ -183,6 +183,8 @@ Rally `NostrRtcTransport`(`src/net/rtc-transport.js`)와의 대응:
 | 4.5초 시도 제한·2.5초 `disconnected` 유예·800ms hello                                            | `peerTimeoutMs`·`disconnectGraceMs`·`retryMs`. Rally 값을 그대로 쓰려면 이 옵션으로 넘깁니다                                                  |
 
 게임에 남기는 것: 로비 메시지(`HELLO`·`GAME_START`·`DRAFT_SYNC` …)와 `LobbyControlCodec`, 앱 계층의 `LOBBY_PING` RTT·하트비트, 60초 접속 유예(`DISCONNECT_GRACE_MS`)와 snapshot 복구(`startSimpleRecovery`), `RecoveryTelemetry`(`onStatus`·`subscribe` 이벤트로 대체), `WorkerRelayTransport`/`WorkerSessionProxy`의 중계. Rally는 신호 네임스페이스에 `sim-${SIM_VERSION}`을 넣어 버전이 다르면 방을 아예 못 찾았지만, 새 API는 `version`을 비교해 불일치를 알립니다.
+
+고정 인원 메시 방(3~8명)은 출발 전에 연결이 끊기면 입장을 중단합니다. 출발 후 한 명이 떠나면 나머지 연결은 유지하며 계속 진행할지는 세션에서 결정합니다.
 
 ## 동적 방 연결 capability
 
@@ -366,6 +368,40 @@ AVAILABILITY.start(5000); // 화면에서 나가면 stop(), 인스턴스를 폐�
 - WebSocket `hello`·`welcome`에서도 `matchesMultiplayerVersion(local, remote)`에 `{ protocol, version }` 레코드를 전달해 같은 조건으로 확인할 수 있습니다. 게임은 두 방향에서 상대 레코드를 확인한 뒤 세션을 시작합니다.
 - 서버마다 상태 조회 방식이 달라도 참가 화면을 바꿀 필요가 없습니다. 이미 플레이 중인 소켓의 복구는 해당 세션이 처리합니다. 헬스 체크 성공은 그 이후 입장 성공을 보장하지 않습니다.
 - HTTP 엔드포인트는 인증 정보 없이 GET으로 읽고 리다이렉트를 따르지 않습니다. 배포 출처가 다르면 해당 공개 상태 응답에 CORS를 설정합니다. 접속 키·저장·스냅샷을 건강 상태에 넣지 않습니다.
+
+## 다인 초대 코드로 연결하기
+
+정원만 같으면 참가자는 사람 수를 따로 입력할 필요가 없습니다. 호스트는 `groupInvite({ capacity: 4, playerCount: 3 })`을 호출해 나온 `room`을 공유하고, 참가자는 `groupInvite({ capacity: 4, room })`을 호출합니다. 반환된 역할과 코드, 인원을 아래 방 설정으로 사용합니다. 정원은 2~8명이며 숫자 0000~9999를 인원별로 나누어 사용합니다. 공개 코드가 겹칠 수 있으므로 인증에 사용하지 마세요.
+
+**직접 초대**할 때는 매칭 서버 없이 호스트와 참가자가 같은 네 자리 코드, 사람 수, 게임·버전별 네임스페이스로 `createNostrGroupRoom`을 호출합니다. **자동 매칭**을 선택하면 `findGroupRoom`이 [공용 매칭 서버](../game-server/README.md)에서 같은 일행의 초대 정보를 받아 소켓을 닫습니다. 두 경로 모두 이후 연결에 Nostr 릴레이와 WebRTC를 사용합니다. 자동 매칭은 일행마다 고유한 네임스페이스를 쓰므로 다른 일행이나 직접 초대와 코드가 겹쳐도 섞이지 않습니다.
+
+```js
+import { createNostrGroupRoom, findGroupRoom } from './transport.js';
+
+const invitation = await findGroupRoom({
+    url: 'wss://match.example.com/matchmaking/group',
+    gameCode: 'example',
+    version: 'sim-v1',
+    signal: controller.signal,
+    onWaiting(party) {
+        // 명단이 바뀌면 이전 버튼 동작도 새로 연결합니다.
+        showWaiting(party?.count, party?.capacity);
+        fillButton.hidden = !party?.canFill;
+        fillButton.onclick = party?.canFill ? party.fill : null;
+    },
+});
+if (invitation === null) {
+    startSolo();
+} else {
+    const room = await createNostrGroupRoom({ ...invitation, signal: controller.signal });
+    startAfterReady(room, invitation);
+}
+```
+
+- `mode` 기본값은 `default`입니다. `onWaiting`은 대기 중인 사람 수(`count`), 전체 자리 수(`capacity`), 방장 여부(`leader`)와 봇 충원 가능 여부(`canFill`)를 알립니다. 초대 정보를 받으면 `null`을 알리고, 모두 수락하기 전에 누군가 나가면 새 대기 정보나 초대를 다시 받을 수 있습니다.
+- `fill()`은 요청을 보냈을 때만 `true`를 반환합니다. 이미 보냈거나 명단이 바뀌었거나 권한이 없으면 `false`입니다. 혼자서 봇을 채우겠다는 요청이 승인되면 `findGroupRoom`은 `null`로 완료됩니다. 첫 화면의 혼자 시작과 같은 함수를 호출하세요.
+- 두 명 이상이면 초대의 `role`, `room`, `namespace`, `playerCount`로 사람이 사용할 연결을 만듭니다. 게임은 `matchId`로 경기를 구분하고 빈자리(`capacity - playerCount`)의 입력과 연결 후 출발 대기 시간(`countdownMs`)을 관리합니다.
+- `signal`이 취소되거나 전체 대기 제한(`waitTimeoutMs`, 기본 100초)을 넘으면 각각 `cancelled`, `client-timeout`으로 거절됩니다. 서버가 요청을 종료한 이유도 오류의 `code`로 확인할 수 있습니다.
 
 ## 공용 1:1 매칭 연결
 

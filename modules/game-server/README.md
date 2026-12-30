@@ -140,6 +140,26 @@ const entry = await directory.assign(); // assigned, full, unavailable
 - `signal(socket, { roomId, epoch, to, fromConnection, toConnection, message })`은 양쪽의 활성 좌석과 연결 번호를 확인한 뒤 `send(targetSocket, packet)`의 결과를 반환합니다. 거절하면 `false`입니다. 발신 좌석은 `packet.from`에, `signalType`(기본 `mesh-signal`)은 `packet.type`에 넣습니다. 낮은 인덱스가 offer를 보내며 높은 쪽은 answer로 응답합니다. ice와 bye는 양방향입니다.
 - `unbind(socket, connection)`은 소켓 등록을 제거하기 전에 호출합니다. 같은 세대에서 인덱스와 연결 번호는 보존하고 `snapshot()`은 활성 좌석만 인덱스순으로 반환합니다.
 
+## 다인 초대 코드 배정
+
+사람을 모아 한 번에 시작하고 싶을 때 사용합니다. 이미 진행 중인 전장에 참가하려면 채널 배정을 사용하세요. 서버는 같은 게임 코드·모드·버전을 요청한 사람에게 같은 네 자리 초대 코드와 고유한 네임스페이스만 전달합니다. WebRTC 연결 신호와 게임 입력은 매칭 소켓에 보내지 않습니다.
+
+```js
+import { createGroupMatchmaker } from './game-server.js';
+
+const pool = createGroupMatchmaker({
+    profiles: [
+        { gameCode: 'example', mode: 'default', capacity: 4, minHumans: 1, allowBotFill: true, countdownMs: 5000 },
+    ],
+});
+pool.connect(socket); // 인증된 사용자가 있으면 두 번째 인자로 { playerId }를 전달합니다.
+```
+
+- 정원(`capacity`)은 2~8명입니다. 정원이 차면 자동 배정합니다. 빈자리 충원은 기본으로 꺼져 있고 최소 인원(`minHumans`)의 기본값은 정원입니다. 허용하면 최소 인원 이상일 때 가장 먼저 기다린 사람만 충원을 요청할 수 있습니다. 명단이 바뀌면 이전 대기표로 충원할 수 없습니다. 혼자 충원하면 클라이언트는 초대 없이 로컬로 시작합니다.
+- [클라이언트](../transport/README.md)의 `findGroupRoom`은 먼저 들어온 사람에게 host, 나머지에게 join 역할을 전달합니다. 전원이 초대를 확인하면 매칭 소켓을 닫습니다. 그 전에 누가 떠나면 남은 사람은 원래 대기 순서로 돌아갑니다. `countdownMs`는 연결 후 참가 기기에서 사용할 안내 시간입니다. 봇 수는 정원에서 사람 수를 뺀 값입니다. 봇의 행동과 게임 규칙은 게임이 정합니다.
+- 기본 한도는 동시 연결 256개, 접속 후 요청 5초, 대기 90초, 초대 수락 5초입니다. `maxConnections`, `joinMs`, `waitMs`, `acceptMs`로 조절합니다. `status({gameCode, mode, version})`는 대기 중인 사람만 세어 `{waiting, count, capacity}`를 반환합니다. 등록하지 않은 조합은 null입니다.
+- Cloudflare에서는 `createCloudflareGroupMatchmakingAdapter({durableObjectBase, binding, origins, profiles})`의 `GroupMatchmakingPool`을 별도 Durable Object에 바인딩합니다. 기본 웹소켓은 `/matchmaking/group`, 상태 조회는 `/matchmaking/group/status`입니다. 같은 대기열을 항상 같은 객체로 보냅니다. 기존 1:1 바인딩과 경로는 유지합니다.
+
 ## 여러 게임의 공용 1:1 매칭 서버
 
 `createOneToOneMatchmaker({ games: ['numori', 'foot-volleyball'] })`가 웹소켓 대기열과 기존 초대방 배정만 맡습니다. **게임 코드 + 호환 버전 + 모드**가 완전히 같은 대기열에서 먼저 들어온 두 명을 짝짓습니다. 클라이언트는 [transport의 `connectOneToOneMatch`](../transport/README.md#공용-11-매칭-연결)를 사용합니다.

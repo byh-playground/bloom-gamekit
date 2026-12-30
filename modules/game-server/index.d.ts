@@ -186,6 +186,37 @@ export function createMemoryChannelInstance<Runtime extends { close(): void }>(o
     get(channelId: string): { runtime: Runtime; seats: ChannelSeats } | null;
 };
 
+export interface GroupQueueProfile {
+    gameCode: string;
+    mode?: string;
+    capacity: number;
+    minHumans?: number;
+    allowBotFill?: boolean;
+    countdownMs?: number;
+}
+export function createGroupMatchmaker(options: {
+    profiles: readonly GroupQueueProfile[];
+    maxConnections?: number;
+    joinMs?: number;
+    waitMs?: number;
+    acceptMs?: number;
+}): {
+    readonly size: number;
+    status(queue: { gameCode: string; version: string; mode?: string }): {
+        waiting: boolean;
+        count: number;
+        capacity: number;
+    } | null;
+    connect(
+        socket: Pick<
+            WebSocket,
+            'addEventListener' | 'removeEventListener' | 'readyState' | 'bufferedAmount' | 'send' | 'close'
+        >,
+        options?: { playerId?: string },
+    ): boolean;
+    close(): void;
+};
+
 export function createOneToOneMatchmaker(options: {
     games: readonly string[];
     maxConnections?: number;

@@ -124,6 +124,7 @@ export {
     restoreChannelSeats,
 } from './channel-pool.js';
 
+export { createGroupMatchmaker } from './group-matchmaker.js';
 export { createOneToOneMatchmaker } from './matchmaker.js';
 
 export { ExactRoomCutover } from './exact-room-cutover.js';

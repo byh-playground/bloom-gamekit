@@ -115,4 +115,4 @@ class CloudflareRelayAdapter {
     }
 }
 
-export { createCloudflareMatchmakingAdapter } from './matchmaking.js';
+export { createCloudflareGroupMatchmakingAdapter, createCloudflareMatchmakingAdapter } from './matchmaking.js';
