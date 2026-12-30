@@ -473,6 +473,36 @@ export function createHttpMultiplayerProbe(options: {
     fetchImpl?: typeof fetch;
 }): MultiplayerHealthProbe;
 
+export interface GroupWaiting {
+    readonly count: number;
+    readonly capacity: number;
+    readonly leader: boolean;
+    readonly canFill: boolean;
+    fill(): boolean;
+}
+export interface GroupInvitation {
+    readonly matchId: string;
+    readonly namespace: string;
+    readonly room: string;
+    readonly role: 'host' | 'join';
+    readonly playerCount: number;
+    readonly capacity: number;
+    readonly countdownMs: number;
+}
+export function groupInvite(
+    options: { capacity: number } & ({ playerCount: number; room?: never } | { room: string; playerCount?: never }),
+): { role: 'host' | 'join'; room: string; playerCount: number };
+export function findGroupRoom(options: {
+    url: string;
+    gameCode: string;
+    version: string;
+    mode?: string;
+    WebSocketImpl?: typeof WebSocket;
+    signal?: AbortSignal;
+    waitTimeoutMs?: number;
+    onWaiting?(waiting: GroupWaiting | null): void;
+}): Promise<GroupInvitation | null>;
+
 export interface OneToOneMatchOptions {
     url: string;
     gameCode: string;

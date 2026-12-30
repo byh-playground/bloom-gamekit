@@ -17,6 +17,7 @@ export {
     matchesMultiplayerVersion,
 } from './multiplayer-availability.js';
 
+export { findGroupRoom, groupInvite } from './group-matchmaking.js';
 export { checkOneToOneQueue, connectOneToOneMatch, findOneToOneRoom } from './matchmaking.js';
 export {
     createGuestProfile,

@@ -478,6 +478,11 @@ class GroupHandshake {
             close: this.#close,
         });
     };
+    // Membership after the start barrier belongs to the session. Closing one
+    // mesh edge must not tear down unrelated peers during host transfer.
+    #runningMesh() {
+        return this.#phase === 'running' && this.#topology === 'mesh' && this.#playerCount > 2;
+    }
     #hostProgress() {
         if (this.#disposed || this.#role !== 'host' || !this.#roster) {
             return;
@@ -584,6 +589,7 @@ class GroupHandshake {
                                 peer.transport.subscribeStatus((state) => {
                                     if (
                                         !this.#disposed &&
+                                        !this.#runningMesh() &&
                                         (state === 'closed' ||
                                             state === 'failed' ||
                                             (!this.#settled && state === 'interrupted'))
@@ -762,6 +768,9 @@ class GroupHandshake {
             M.playerCount !== this.#playerCount ||
             M.topology !== this.#topology
         ) {
+            return;
+        }
+        if (M.op === 'leave' && this.#runningMesh()) {
             return;
         }
         if (this.#role === 'host') {
