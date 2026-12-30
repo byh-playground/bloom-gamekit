@@ -8,7 +8,7 @@ const SERVER = await serveRepository({ indexPath: INDEX_PATH });
 let browser;
 try {
     browser = await launchBrowser();
-    const PAGE = await browser.newPage();
+    const PAGE = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] });
     PAGE.on('pageerror', (error) => ERRORS.push(error.message));
     await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}${INDEX_PATH}`);
     await PAGE.waitForFunction(() => typeof window.runRoomScenario === 'function');
