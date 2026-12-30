@@ -1,4 +1,5 @@
 export { WebRTCTransport, createWebRTCPeer } from './webrtc.js';
+export { createInviteLink, readInviteLink, connectInvite, shareInvite } from './invite-link.js';
 export { createNostrRoom } from './room.js';
 export { createLocalSignaler } from './local-signaler.js';
 export { createNostrGroupRoom } from './group-room.js';

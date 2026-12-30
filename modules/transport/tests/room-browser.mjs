@@ -1,4 +1,11 @@
-import { createLocalSignaler, createNostrRoom } from '../../../dist/transport.js';
+import {
+    createLocalSignaler,
+    createNostrRoom,
+    createInviteLink,
+    readInviteLink,
+    connectInvite,
+    shareInvite,
+} from '../../../dist/transport.js';
 // 같은 페이지의 두 방 연결이 실제 RTCPeerConnection으로 만나고, 끊기고, 다시 이어지는 한 흐름을 확인합니다.
 // 신호만 같은 페이지 전달자(createLocalSignaler)로 대신하며 릴레이·NAT 검증이 아닙니다.
 const NAMESPACE = 'room-browser';
@@ -99,7 +106,8 @@ export async function runRoomScenario() {
         const SIGNALING = makeSignaling();
         const WIRE = { events: [], states: [], app: [], netcode: [], signaling: SIGNALING };
         probes++;
-        const ROOM = await createNostrRoom({
+        const { invite: LINK_INFO, ...SETTINGS } = options;
+        const CONFIG = {
             role,
             namespace: NAMESPACE,
             version: 'sim-1',
@@ -111,8 +119,11 @@ export async function runRoomScenario() {
             retryMs: 200,
             disconnectGraceMs: 300,
             onStatus: (event) => WIRE.events.push(event),
-            ...options,
-        });
+            ...SETTINGS,
+        };
+        const ROOM = LINK_INFO
+            ? (await connectInvite({ invite: LINK_INFO, roomOptions: CONFIG })).room
+            : await createNostrRoom(CONFIG);
         OPEN_ROOMS.push(ROOM);
         WIRE.room = ROOM;
         ROOM.subscribeStatus((state) => WIRE.states.push(state));
@@ -432,6 +443,49 @@ export async function runRoomScenario() {
         same(HOST.states.slice(-3), ['interrupted', 'open', 'closed'], 'host history ends open then closed');
         assert(REPLACEMENT.room.state === 'interrupted', 'the remaining guest notices');
         STEP('close');
+
+        // 같은 링크를 받은 두 브라우저 역할이 공개 대기열 없이 방을 연다.
+        const GAME = { gameCode: 'sample', version: 'sim-1' };
+        const INVITE = createInviteLink({
+            ...GAME,
+            url: location.origin + '/play/?private=1#old',
+            mode: 'duel',
+            map: 'forest',
+        });
+        assert(
+            new URL(INVITE.url).search === '' && new URL(INVITE.url).hash.startsWith('#invite='),
+            'share only the game path and invite',
+        );
+        assert(readInviteLink({ ...GAME, url: location.origin + '/play/#help' }) === null, 'normal game link');
+        assert((await shareInvite({ invite: INVITE, clipboardOnly: true })) === 'copied', 'copy invite');
+        const LINK = await navigator.clipboard.readText();
+        same(LINK, INVITE.url, 'clipboard preserves the full fragment');
+        const FRIEND = readInviteLink({ ...GAME, url: LINK });
+        same(
+            [FRIEND.role, FRIEND.mode, FRIEND.map, FRIEND.matchId],
+            ['join', 'duel', 'forest', INVITE.matchId],
+            'friend joins intended game',
+        );
+        for (const [URL_TEXT, CODE] of [
+            [LINK + '!', 'invalid'],
+            [LINK.replace('sim-1', 'sim-2'), 'version'],
+            [LINK.replace(String(INVITE.expiresAt), String(Date.now() - 1000)), 'expired'],
+        ]) {
+            let reason;
+            try {
+                readInviteLink({ ...GAME, url: URL_TEXT });
+            } catch (error) {
+                reason = error.code;
+            }
+            same(reason, CODE, 'reject unusable invite before opening a room');
+        }
+        const [SENDER, RECEIVER] = await Promise.all([
+            open('host', { invite: INVITE }),
+            open('join', { invite: FRIEND }),
+        ]);
+        await Promise.all([SENDER.room.opened, RECEIVER.room.opened]);
+        await exchange(SENDER, RECEIVER, 6);
+        STEP('invite');
 
         for (const ROOM of OPEN_ROOMS) {
             ROOM.close();

@@ -5,6 +5,7 @@
 ## 언제 쓰나
 
 - 온라인 대전의 **방을 만들고 참가해 P2P(WebRTC)로 연결**하고 싶을 때. 시그널링은 Nostr 릴레이를 씁니다.
+- 친구에게 1:1 대전 링크를 보내고 링크를 연 사람과 바로 겨룰 때는 [친구 초대 링크](#친구-초대-링크)를 씁니다.
 - 1:1 방과 재연결(`createNostrRoom`), 참가자가 드나드는 방(`createNostrDynamicRoom`), 공개 입장(`createNostrPublicRoom`).
 - 일반 WebSocket 메시지 순서를 유지하며 Worker에서 선택한 바이너리 패킷을 받아 주 스레드의 재실행 구간에서 미리 읽을 때(`createWorkerWebSocket`).
 
@@ -48,6 +49,53 @@ WebRTC 바이너리 전송과 Nostr 방·시그널링을 제공합니다. 게임
 ## 소유권과 비용
 
 방 close와 session close는 각 소유자의 자원을 정리합니다. Nostr 시그널링은 공개 서명 메시지이며 민감한 게임 상태를 넣지 않습니다. 실제 통신은 명시적으로 생성할 때만 시작합니다. 단순 import에는 접속 부수 효과가 없습니다.
+
+## 친구 초대 링크
+
+링크를 만든 사람이 방장이고 링크를 연 사람이 참가자입니다. 공개 매칭 대기열에는 들어가지 않습니다. 공유 버튼을 누른 순간에 링크를 만들면 방을 여는 동안에도 공유 창을 곧바로 띄울 수 있습니다.
+
+```js
+import { createInviteLink, readInviteLink, shareInvite, connectInvite } from './transport.js';
+
+const GAME = { gameCode: 'arena', version: '1.2.0' };
+const CONTROLLER = new AbortController();
+
+async function enter(invite) {
+    const { room: ROOM, matchId: ID } = await connectInvite({ invite, signal: CONTROLLER.signal });
+    await ROOM.opened;
+    startGame(ROOM, ID, invite.mode, invite.map);
+}
+
+shareButton.onclick = async () => {
+    const INVITE = createInviteLink({ ...GAME, url: location.href, mode: 'duel', map: 'forest' });
+    enter(INVITE).catch(showConnectionError);
+    const RESULT = await shareInvite({ invite: INVITE, title: '같이 겨룰래?' });
+    if (RESULT === 'manual' || RESULT === 'cancelled') {
+        showSelectableLink(INVITE.url);
+    }
+};
+cancelButton.onclick = () => CONTROLLER.abort();
+
+try {
+    const FRIEND = readInviteLink({ ...GAME, url: location.href });
+    if (FRIEND) {
+        history.replaceState(history.state, '', location.pathname + location.search);
+        if (FRIEND.mode === 'duel' && FRIEND.map === 'forest') {
+            enter(FRIEND).catch(showConnectionError);
+        } else {
+            showUnsupportedMatch();
+        }
+    }
+} catch (error) {
+    showInviteError(error.code);
+}
+```
+
+- `createInviteLink`는 HTTP(S) 주소에서 쿼리와 기존 프래그먼트를 지우고 `#invite=` 뒤에 초대 정보를 넣습니다. `gameCode`, `mode`(기본 `default`), 선택 항목 `map`은 영문·숫자·밑줄·마침표·하이픈으로 1~24자입니다. `version`은 같은 문자와 더하기 기호를 포함해 1~64자입니다. 양쪽이 같은 게임 호환 버전을 지정합니다.
+- `readInviteLink`는 일반 주소에는 `null`을 반환합니다. 다른 게임이나 잘못된 형식은 `invalid`, 버전 불일치는 `version`, 만료는 `expired` 오류 코드로 구분합니다. 접속 전 게임이 지원하는 모드와 맵인지 확인하세요. `expiresAt`은 밀리초 단위의 만료 시각입니다.
+- `shareInvite`는 공유가 끝나면 `shared`, 사용자가 닫으면 `cancelled`를 반환합니다. 시스템 공유를 사용할 수 없거나 `clipboardOnly: true`이면 복사를 시도합니다. 성공하면 `copied`, 권한이 없으면 `manual`입니다. 공유를 취소해도 방은 유지됩니다. 다시 공유할 때는 같은 초대 객체를 사용하세요.
+- `connectInvite`는 초대마다 새로 생성한 128비트 난수로 방의 이름 공간과 양쪽의 `matchId`를 정하고 `createNostrRoom`을 호출합니다. 방장은 링크 생성부터 최대 5분, 참가자는 남은 시간 중 최대 25초를 초기 연결에 배정합니다. `roomOptions`에 릴레이나 ICE 설정을 넣을 수 있습니다. 연결하면 링크 만료 후에도 경기는 이어집니다. 새 초대를 만들기 전 기존 방을 닫고 새 AbortController를 준비하세요.
+- 링크는 먼저 접속할 상대에게만 보내세요. 링크 자체는 사용자 신원을 증명하지 않으며 Nostr의 방 신호는 공개됩니다. 비밀 정보는 담지 마세요. 세 명 이상이 모이는 게임은 `groupInvite`와 `createNostrGroupRoom`을 사용합니다.
 
 ## 1:1 방 연결과 재연결 (`createNostrRoom`)
 

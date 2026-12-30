@@ -503,6 +503,47 @@ export function findGroupRoom(options: {
     onWaiting?(waiting: GroupWaiting | null): void;
 }): Promise<GroupInvitation | null>;
 
+export type InviteLink = Readonly<{
+    url: string;
+    gameCode: string;
+    version: string;
+    mode: string;
+    map?: string;
+    role: 'host' | 'join';
+    expiresAt: number;
+    matchId: string;
+}>;
+/** HTTPS/HTTP 게임 주소에서 쿼리와 기존 fragment를 빼고 5분간 유효한 1:1 초대를 만듭니다. */
+export function createInviteLink(options: {
+    url: string;
+    gameCode: string;
+    version: string;
+    mode?: string;
+    map?: string;
+}): InviteLink & { role: 'host' };
+/** 초대가 없으면 null, 사용할 수 없는 초대면 code가 invalid, version 또는 expired인 오류입니다. */
+export function readInviteLink(options: {
+    url: string;
+    gameCode: string;
+    version: string;
+}): (InviteLink & { role: 'join' }) | null;
+/** 매칭 서버 없이 방을 엽니다. 실제 상대 연결은 반환한 room.opened를 기다립니다. */
+export function connectInvite(options: {
+    invite: InviteLink;
+    signal?: AbortSignal;
+    roomOptions?: Omit<
+        RoomOptions,
+        'room' | 'namespace' | 'role' | 'version' | 'signal' | 'timeoutMs' | 'collisionCheckMs'
+    >;
+}): Promise<{ matchId: string; room: Room }>;
+/** 사용자 동작에서 즉시 호출합니다. manual이면 invite.url을 직접 선택할 수 있게 표시합니다. */
+export function shareInvite(options: {
+    invite: InviteLink;
+    title?: string;
+    text?: string;
+    clipboardOnly?: boolean;
+}): Promise<'shared' | 'copied' | 'cancelled' | 'manual'>;
+
 export interface OneToOneMatchOptions {
     url: string;
     gameCode: string;
