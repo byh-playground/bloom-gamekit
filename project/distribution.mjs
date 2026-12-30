@@ -187,6 +187,7 @@ export const MODULES = Object.freeze([
     'motion',
     'constraints',
     'kinematics',
+    'policy-training',
     'motion-training',
     'motion-matching',
     'procedural-motion',
