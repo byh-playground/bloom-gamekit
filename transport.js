@@ -2855,6 +2855,134 @@ var NostrRoom = class {
   #subscribeStatus = (listener) => this.#channels.transport.subscribeStatus(listener);
 };
 
+// modules/transport/invite-link.js
+var LIFETIME_MS = 3e5;
+var GUEST_WAIT_MS = 25e3;
+var CLOCK_SKEW_MS = 6e4;
+var ID = /^[a-zA-Z0-9_.-]{1,24}$/;
+var VERSION2 = /^[a-zA-Z0-9_.+-]{1,64}$/;
+var InviteLink = class _InviteLink {
+  static fail(code = "invalid") {
+    throw Object.assign(new Error("Invite link: " + code), { code });
+  }
+  static page(url) {
+    let page;
+    try {
+      page = new URL(url);
+    } catch {
+      _InviteLink.fail();
+    }
+    if (!["https:", "http:"].includes(page.protocol) || page.username || page.password) {
+      _InviteLink.fail();
+    }
+    return page;
+  }
+  static issue({ url, gameCode, version, mode = "default", map }) {
+    const PAGE = _InviteLink.page(url);
+    if (![gameCode, mode, ...map === void 0 ? [] : [map]].every(
+      (value) => typeof value === "string" && ID.test(value)
+    ) || typeof version !== "string" || !VERSION2.test(version)) {
+      _InviteLink.fail();
+    }
+    const NONCE = Array.from(
+      globalThis.crypto.getRandomValues(new Uint8Array(16)),
+      (byte) => byte.toString(16).padStart(2, "0")
+    ).join("");
+    PAGE.search = "";
+    PAGE.hash = "invite=" + [gameCode, version, mode, map, Date.now() + LIFETIME_MS, NONCE].join("~");
+    return _InviteLink.parse(PAGE, gameCode, version, "host");
+  }
+  static read({ url, gameCode, version }) {
+    const PAGE = _InviteLink.page(url);
+    if (!/^#invite(?:=|$)/.test(PAGE.hash)) {
+      return null;
+    }
+    return _InviteLink.parse(PAGE, gameCode, version, "join");
+  }
+  static parse(page, gameCode, version, role) {
+    const FIELDS = page.hash.slice("#invite=".length).split("~");
+    const [GAME, BUILD, MODE, MAP, EXPIRY, NONCE] = FIELDS;
+    if (FIELDS.length !== 6 || GAME !== gameCode || !ID.test(GAME) || !VERSION2.test(BUILD) || !ID.test(MODE) || MAP && !ID.test(MAP) || !/^\d{13}$/.test(EXPIRY) || !/^[0-9a-f]{32}$/.test(NONCE)) {
+      _InviteLink.fail();
+    }
+    if (BUILD !== version) {
+      _InviteLink.fail("version");
+    }
+    const EXPIRES_AT = Number(EXPIRY);
+    _InviteLink.remaining(EXPIRES_AT);
+    return Object.freeze({
+      url: page.href,
+      gameCode,
+      version,
+      mode: MODE,
+      map: MAP || void 0,
+      role,
+      expiresAt: EXPIRES_AT,
+      matchId: NONCE
+    });
+  }
+  static remaining(expiresAt) {
+    const LEFT = expiresAt - Date.now();
+    if (!Number.isSafeInteger(LEFT) || LEFT > LIFETIME_MS + CLOCK_SKEW_MS) {
+      _InviteLink.fail();
+    }
+    if (LEFT <= 0) {
+      _InviteLink.fail("expired");
+    }
+    return Math.min(LEFT, LIFETIME_MS);
+  }
+  static async connect({ invite, signal, roomOptions }) {
+    signal?.throwIfAborted();
+    const {
+      gameCode: GAME,
+      version: BUILD,
+      mode: MODE,
+      map: MAP,
+      matchId: NONCE,
+      role: ROLE,
+      expiresAt: EXPIRY
+    } = invite;
+    const LEFT = _InviteLink.remaining(EXPIRY);
+    const ROOM = await createNostrRoom({
+      ...roomOptions,
+      role: ROLE,
+      namespace: ["invite", NONCE, GAME, MODE, MAP].join(":"),
+      room: String(parseInt(NONCE.slice(0, 8), 16) % 1e4).padStart(4, "0"),
+      version: BUILD,
+      collisionCheckMs: 0,
+      timeoutMs: ROLE === "host" ? LEFT : Math.min(LEFT, GUEST_WAIT_MS),
+      signal
+    });
+    return { room: ROOM, matchId: NONCE };
+  }
+  static async share({ invite, title, text, clipboardOnly = false }) {
+    _InviteLink.remaining(invite.expiresAt);
+    const NAV = globalThis.navigator;
+    if (!clipboardOnly && NAV?.share) {
+      try {
+        await NAV.share({ title, text, url: invite.url });
+        return "shared";
+      } catch (error) {
+        if (error.name === "AbortError") {
+          return "cancelled";
+        }
+      }
+    }
+    try {
+      if (NAV?.clipboard?.writeText) {
+        await NAV.clipboard.writeText(invite.url);
+        return "copied";
+      }
+    } catch {
+    }
+    return "manual";
+  }
+};
+var CREATE_INVITE_LINK = InviteLink.issue;
+var READ_INVITE_LINK = InviteLink.read;
+var CONNECT_INVITE = InviteLink.connect;
+var SHARE_INVITE = InviteLink.share;
+
 // modules/transport/local-signaler.js
 var LOCAL_BUSES = /* @__PURE__ */ new Map();
 var HEX32 = /^[0-9a-f]{64}$/;
@@ -3069,7 +3197,7 @@ var StarTransports = class {
             throw new RangeError("star packet size");
           }
           sequence = sequence + 1 >>> 0 || 1;
-          const ID = sequence, FRAMES = [];
+          const ID2 = sequence, FRAMES = [];
           const LANE = PAYLOAD.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(PAYLOAD[5]) ? PAYLOAD[5] : 1;
           for (let offset = 0; offset < PAYLOAD.length; offset += STAR_PAYLOAD) {
             const LENGTH = Math.min(STAR_PAYLOAD, PAYLOAD.length - offset), B = new Uint8Array(STAR_HEADER + LENGTH), V = new DataView(B.buffer);
@@ -3079,7 +3207,7 @@ var StarTransports = class {
             B[6] = OWNER.#local;
             B[7] = OWNER.#players.indexOf(REMOTE);
             V.setUint32(8, OWNER.#tag, true);
-            V.setUint32(12, ID, true);
+            V.setUint32(12, ID2, true);
             V.setUint16(16, PAYLOAD.length, true);
             V.setUint16(18, offset, true);
             V.setUint16(20, LENGTH, true);
@@ -3111,14 +3239,14 @@ var StarTransports = class {
       });
     }
     try {
-      for (const ID of REQUIRED) {
-        const RAW = this.#physicalTransports.get(ID);
-        this.#unsubs.push(RAW.subscribe((data) => this.#receive(ID, data)));
+      for (const ID2 of REQUIRED) {
+        const RAW = this.#physicalTransports.get(ID2);
+        this.#unsubs.push(RAW.subscribe((data) => this.#receive(ID2, data)));
         if (RAW.subscribeStatus) {
           this.#unsubs.push(
             RAW.subscribeStatus((state) => {
               for (const [REMOTE, SET] of this.#statusListeners) {
-                if (!this.#isHost || REMOTE === ID) {
+                if (!this.#isHost || REMOTE === ID2) {
                   for (const FN of SET) {
                     try {
                       FN(state);
@@ -3191,14 +3319,14 @@ var StarTransports = class {
     this.#pumping = true;
     try {
       const NOW = NOW_MS();
-      for (const [ID, Q] of this.#queues) {
+      for (const [ID2, Q] of this.#queues) {
         let work = 0;
         while (Q.length && work++ < 128 && !this.#closed) {
           if (NOW - Q[0].at > 1e4) {
             this.#fail("star forwarding backpressure timeout");
             break;
           }
-          if (this.#physicalTransports.get(ID).send(Q[0].bytes) === false) {
+          if (this.#physicalTransports.get(ID2).send(Q[0].bytes) === false) {
             break;
           }
           this.#stats.queuedBytes -= Q.shift().bytes.length;
@@ -3284,8 +3412,8 @@ var StarTransports = class {
       return;
     }
     const V = new DataView(b.buffer, b.byteOffset, b.byteLength), FROM = b[6], TO = b[7], LANE = b[5];
-    const ID = V.getUint32(12, true), TOTAL = V.getUint16(16, true), OFFSET = V.getUint16(18, true), LENGTH = V.getUint16(20, true);
-    if (V.getUint32(0, true) !== STAR_MAGIC || b[4] !== 1 || V.getUint32(8, true) !== this.#tag || V.getUint16(22, true) !== 0 || ![1, TYPE.INPUT, TYPE.CLOCK].includes(LANE) || FROM >= this.#players.length || TO >= this.#players.length || FROM === TO || FROM === this.#local || !ID || !TOTAL || TOTAL > CHUNK_SIZE || ![0, STAR_PAYLOAD].includes(OFFSET) || OFFSET >= TOTAL || LENGTH !== Math.min(STAR_PAYLOAD, TOTAL - OFFSET) || b.length !== STAR_HEADER + LENGTH || (this.#isHost ? this.#players[FROM] !== physicalId : physicalId !== this.#hostPlayerId || TO !== this.#local)) {
+    const ID2 = V.getUint32(12, true), TOTAL = V.getUint16(16, true), OFFSET = V.getUint16(18, true), LENGTH = V.getUint16(20, true);
+    if (V.getUint32(0, true) !== STAR_MAGIC || b[4] !== 1 || V.getUint32(8, true) !== this.#tag || V.getUint16(22, true) !== 0 || ![1, TYPE.INPUT, TYPE.CLOCK].includes(LANE) || FROM >= this.#players.length || TO >= this.#players.length || FROM === TO || FROM === this.#local || !ID2 || !TOTAL || TOTAL > CHUNK_SIZE || ![0, STAR_PAYLOAD].includes(OFFSET) || OFFSET >= TOTAL || LENGTH !== Math.min(STAR_PAYLOAD, TOTAL - OFFSET) || b.length !== STAR_HEADER + LENGTH || (this.#isHost ? this.#players[FROM] !== physicalId : physicalId !== this.#hostPlayerId || TO !== this.#local)) {
       this.#reject();
       return;
     }
@@ -3297,14 +3425,14 @@ var StarTransports = class {
       }
       return;
     }
-    if (this.#completed.get(FROM)?.has(ID)) {
+    if (this.#completed.get(FROM)?.has(ID2)) {
       return;
     }
     if (TOTAL <= STAR_PAYLOAD) {
-      this.#deliver(FROM, ID, b.slice(STAR_HEADER), LANE);
+      this.#deliver(FROM, ID2, b.slice(STAR_HEADER), LANE);
       return;
     }
-    const KEY = FROM + ":" + ID;
+    const KEY = FROM + ":" + ID2;
     let a = this.#assemblies.get(KEY);
     if (!a) {
       if (this.#assemblies.size >= 32 || this.#stats.assemblyBytes + TOTAL > 512 * 1024) {
@@ -3339,7 +3467,7 @@ var StarTransports = class {
     if (a.seen.size === 2) {
       this.#assemblies.delete(KEY);
       this.#stats.assemblyBytes -= TOTAL;
-      this.#deliver(FROM, ID, a.bytes, LANE);
+      this.#deliver(FROM, ID2, a.bytes, LANE);
     }
   }
 };
@@ -4480,7 +4608,7 @@ var RoomResumeIdentity = class {
   async open(resume, { namespace, room, onWriteFailure }) {
     const OWNER = this;
     this.#onWriteFailure = onWriteFailure;
-    const { lifetimeMs: LIFETIME_MS, reset: RESET } = RoomResumeIdentityRules.resumeOptions(resume);
+    const { lifetimeMs: LIFETIME_MS2, reset: RESET } = RoomResumeIdentityRules.resumeOptions(resume);
     if (typeof this.#onWriteFailure !== "function") {
       throw new TypeError("resume onWriteFailure");
     }
@@ -4524,7 +4652,7 @@ var RoomResumeIdentity = class {
           id: NOSTR_TO_HEX(NOSTR_PUBLIC_KEY(this.#secret)),
           secret: NOSTR_TO_HEX(this.#secret),
           createdAt: NOW,
-          expiresAt: NOW + LIFETIME_MS,
+          expiresAt: NOW + LIFETIME_MS2,
           sessionId: null,
           coordinatorId: null,
           epoch: 0,
@@ -4959,11 +5087,11 @@ var NostrDynamicRoom = class {
     }
     this.#interval = setInterval(() => {
       const NOW = NOW_MS();
-      for (const [ID, UNTIL] of this.#candidates) {
-        if (UNTIL <= NOW && !this.#players.includes(ID)) {
-          this.#candidates.delete(ID);
-          this.#incarnations.delete(ID);
-          const LINK = this.#links.get(ID);
+      for (const [ID2, UNTIL] of this.#candidates) {
+        if (UNTIL <= NOW && !this.#players.includes(ID2)) {
+          this.#candidates.delete(ID2);
+          this.#incarnations.delete(ID2);
+          const LINK = this.#links.get(ID2);
           if (LINK) {
             this.#destroyLink(LINK, "dynamic admission timeout");
           }
@@ -5345,10 +5473,10 @@ var NostrDynamicRoom = class {
     if (!value || typeof value !== "object") {
       return;
     }
-    for (const ID of next) {
-      if (ID !== this.#self && DynamicRoom.validId(value[ID])) {
-        if (!this.#links.has(ID) || !this.#incarnations.has(ID)) {
-          this.#incarnations.set(ID, value[ID]);
+    for (const ID2 of next) {
+      if (ID2 !== this.#self && DynamicRoom.validId(value[ID2])) {
+        if (!this.#links.has(ID2) || !this.#incarnations.has(ID2)) {
+          this.#incarnations.set(ID2, value[ID2]);
         }
       }
     }
@@ -5643,14 +5771,14 @@ var NostrDynamicRoom = class {
     this.#meshPlayers = new Set(NEXT);
     this.#meshUntil = Infinity;
     this.#invitation = null;
-    for (const ID of this.#candidates.keys()) {
-      if (NEXT.includes(ID)) {
-        this.#candidates.delete(ID);
+    for (const ID2 of this.#candidates.keys()) {
+      if (NEXT.includes(ID2)) {
+        this.#candidates.delete(ID2);
       }
     }
-    for (const ID of this.#incarnations.keys()) {
-      if (ID !== this.#self && !NEXT.includes(ID) && !this.#links.has(ID) && !this.#candidates.has(ID)) {
-        this.#incarnations.delete(ID);
+    for (const ID2 of this.#incarnations.keys()) {
+      if (ID2 !== this.#self && !NEXT.includes(ID2) && !this.#links.has(ID2) && !this.#candidates.has(ID2)) {
+        this.#incarnations.delete(ID2);
       }
     }
     this.#saveResume();
@@ -5877,9 +6005,9 @@ var NostrDynamicRoom = class {
       this.#acceptIncarnations(M.peerIncarnations, next);
       this.#meshPlayers = new Set(next);
       this.#meshUntil = NOW_MS() + this.#peerTimeoutMs;
-      for (const ID of next) {
-        if (ID !== this.#self) {
-          this.#ensurePeer(ID).catch(() => {
+      for (const ID2 of next) {
+        if (ID2 !== this.#self) {
+          this.#ensurePeer(ID2).catch(() => {
           });
         }
       }
@@ -6414,16 +6542,16 @@ var PublicRoomSession = class {
   }
   #prune() {
     const NOW = Date.now();
-    for (const [ID, LEASE] of this.#directory) {
+    for (const [ID2, LEASE] of this.#directory) {
       if ((LEASE.refreshUntil ?? LEASE.expiresAt) <= NOW) {
-        this.#directory.delete(ID);
+        this.#directory.delete(ID2);
       }
     }
-    for (const [ID, SEAT] of this.#reservations) {
-      if (!this.#room || this.#room.players.includes(ID) || SEAT.expiresAt <= NOW || this.#room.coordinatorId !== this.#room.localPlayerId) {
-        this.#reservations.delete(ID);
-        if (this.#room && !this.#room.players.includes(ID)) {
-          this.#room.disconnect(ID);
+    for (const [ID2, SEAT] of this.#reservations) {
+      if (!this.#room || this.#room.players.includes(ID2) || SEAT.expiresAt <= NOW || this.#room.coordinatorId !== this.#room.localPlayerId) {
+        this.#reservations.delete(ID2);
+        if (this.#room && !this.#room.players.includes(ID2)) {
+          this.#room.disconnect(ID2);
         }
       }
     }
@@ -7599,7 +7727,7 @@ var GroupRequest = class {
   }
   #match(frame) {
     const {
-      matchId: ID,
+      matchId: ID2,
       namespace: NAMESPACE,
       roomCode: ROOM,
       role: ROLE,
@@ -7607,14 +7735,14 @@ var GroupRequest = class {
       capacity: CAPACITY,
       countdownMs: COUNTDOWN
     } = frame;
-    if (typeof ID !== "string" || !ID || NAMESPACE !== this.#gameCode + ":group:" + ID || typeof ROOM !== "string" || !/^\d{4}$/.test(ROOM) || !["host", "join"].includes(ROLE) || !Number.isInteger(PLAYERS) || PLAYERS < 2 || PLAYERS > CAPACITY || !Number.isSafeInteger(COUNTDOWN) || COUNTDOWN < 0 || COUNTDOWN > 2147483647) {
+    if (typeof ID2 !== "string" || !ID2 || NAMESPACE !== this.#gameCode + ":group:" + ID2 || typeof ROOM !== "string" || !/^\d{4}$/.test(ROOM) || !["host", "join"].includes(ROLE) || !Number.isInteger(PLAYERS) || PLAYERS < 2 || PLAYERS > CAPACITY || !Number.isSafeInteger(COUNTDOWN) || COUNTDOWN < 0 || COUNTDOWN > 2147483647) {
       this.#stop("invalid-response");
       return;
     }
     this.#waiting = null;
     this.#soloTicket = null;
     this.#assignment = {
-      matchId: ID,
+      matchId: ID2,
       namespace: NAMESPACE,
       room: ROOM,
       role: ROLE,
@@ -7623,7 +7751,7 @@ var GroupRequest = class {
       countdownMs: COUNTDOWN
     };
     this.#notify(null);
-    this.#send({ type: "accept", matchId: ID });
+    this.#send({ type: "accept", matchId: ID2 });
   }
   #receive = ({ data }) => {
     if (this.#closed) {
@@ -7879,12 +8007,12 @@ var GuestProfileRules = class _GuestProfileRules {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return null;
     }
-    const { displayId: ID } = value;
-    if (!_GuestProfileRules.isDisplayId(ID)) {
+    const { displayId: ID2 } = value;
+    if (!_GuestProfileRules.isDisplayId(ID2)) {
       return null;
     }
     const NICKNAME = _GuestProfileRules.cleanNickname(value.nickname);
-    return NICKNAME === null ? null : Object.freeze({ displayId: ID, nickname: NICKNAME });
+    return NICKNAME === null ? null : Object.freeze({ displayId: ID2, nickname: NICKNAME });
   }
   static browserStorage() {
     try {
@@ -8011,10 +8139,10 @@ var GuestProfile = class {
   #read() {
     try {
       const RECORD = JSON.parse(this.#storage?.getItem(this.#key) ?? "null");
-      const ID = RECORD?.displayId;
-      const LEGACY = typeof ID === "string" && ID.length === 6 && LEGACY_DISPLAY_ID.test(ID);
+      const ID2 = RECORD?.displayId;
+      const LEGACY = typeof ID2 === "string" && ID2.length === 6 && LEGACY_DISPLAY_ID.test(ID2);
       const PROFILE = GuestProfileRules.parseGuestProfile(
-        LEGACY ? { ...RECORD, displayId: ID.slice(-DISPLAY_ID_LENGTH) } : RECORD
+        LEGACY ? { ...RECORD, displayId: ID2.slice(-DISPLAY_ID_LENGTH) } : RECORD
       );
       return PROFILE ? {
         profile: { ...PROFILE, initialNickname: GuestProfileRules.cleanNickname(RECORD.initialNickname) },
@@ -8055,8 +8183,8 @@ var GuestProfile = class {
     if (!this.#current) {
       const BYTES2 = new Uint8Array(DISPLAY_ID_LENGTH);
       this.#crypto.getRandomValues(BYTES2);
-      const ID = Array.from(BYTES2, (v) => ALPHABET[v & 31]).join("");
-      this.#persist({ displayId: ID, nickname: "", initialNickname: this.#initialNickname() });
+      const ID2 = Array.from(BYTES2, (v) => ALPHABET[v & 31]).join("");
+      this.#persist({ displayId: ID2, nickname: "", initialNickname: this.#initialNickname() });
     } else if (migrate || !this.#current.initialNickname) {
       this.#persist({
         ...this.#current,
@@ -8464,19 +8592,19 @@ var MeshPeerFleet = class {
     }
     this.#local = NEXT;
     this.#host = host;
-    for (const [ID, ENTRY] of this.#edges) {
-      const CURRENT = ACTIVE.get(ID);
+    for (const [ID2, ENTRY] of this.#edges) {
+      const CURRENT = ACTIVE.get(ID2);
       if (CURRENT && ENTRY.binding.connection === CURRENT.connection) {
         ENTRY.binding = CURRENT;
         continue;
       }
       ENTRY.controller.abort();
       ENTRY.close?.();
-      this.#edges.delete(ID);
+      this.#edges.delete(ID2);
     }
     if (NEXT && you !== host) {
-      for (const [ID, SLOT] of ACTIVE) {
-        if (ID !== you && ID !== host && !this.#edges.has(ID)) {
+      for (const [ID2, SLOT] of ACTIVE) {
+        if (ID2 !== you && ID2 !== host && !this.#edges.has(ID2)) {
           this.#connect(NEXT, SLOT);
         }
       }
@@ -8529,9 +8657,11 @@ export {
   WebRTCTransport,
   CHECK_ONE_TO_ONE_QUEUE as checkOneToOneQueue,
   CLASSIFY_CHANNEL_CLOSE as classifyChannelClose,
+  CONNECT_INVITE as connectInvite,
   CONNECT_ONE_TO_ONE_MATCH as connectOneToOneMatch,
   createGuestProfile,
   CREATE_HTTP_MULTIPLAYER_PROBE as createHttpMultiplayerProbe,
+  CREATE_INVITE_LINK as createInviteLink,
   createLocalSignaler,
   createMultiplayerAvailability,
   createNostrDynamicRoom,
@@ -8554,5 +8684,7 @@ export {
   NOSTR_CRYPTO as nostrCrypto,
   OPEN_MESH_RTC_PEER as openMeshRtcPeer,
   PARSE_GUEST_PROFILE as parseGuestProfile,
-  READ_MESH_DIRECT as readMeshDirect
+  READ_INVITE_LINK as readInviteLink,
+  READ_MESH_DIRECT as readMeshDirect,
+  SHARE_INVITE as shareInvite
 };
