@@ -48,7 +48,7 @@ class RecurrentPPO:
         """
         future = episode["bootstrap"]
         gamma = episode.get("gamma", 1.0)
-        if type(gamma) not in (int, float) or not 0 < gamma <= 1:
+        if type(gamma) not in (int, float) or not 0 <= gamma <= 1:
             raise ValueError("Invalid discount")
         steps = episode["steps"]
         if not steps or type(episode["terminal"]) is not bool:
