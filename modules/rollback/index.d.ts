@@ -509,6 +509,15 @@ export interface RoomAdvanceResult {
     tick: number;
     failure?: Readonly<SessionFailure> | RoomSessionFailure | null;
 }
+export interface RoomControlResult {
+    status: RoomSessionStatus;
+    tick: number;
+    failure?: Readonly<SessionFailure> | RoomSessionFailure | null;
+}
+export interface RoomAdvanceOptions {
+    /** Caller policy checked after control polling, before simulation advance; default 1. */
+    minimumActivePlayers?: number;
+}
 export interface RoomSessionMetrics extends Partial<SessionMetrics> {
     branch?: string;
     coordinatorId?: PlayerId;
@@ -587,7 +596,9 @@ export class RoomSession {
     readonly failure: Readonly<SessionFailure> | RoomSessionFailure | null | undefined;
     readonly metrics: RoomSessionMetrics;
     poll(now?: number): void;
-    advance(input?: Bytes): RoomAdvanceResult;
+    /** Pump availability and network maintenance without capturing or executing new gameplay input. */
+    pumpControl(): RoomControlResult;
+    advance(input?: Bytes, options?: RoomAdvanceOptions): RoomAdvanceResult;
     submitInput(input: Bytes, options?: { commands?: Bytes[] }): InputSubmission;
     queueCommand(payload: Bytes): number;
     releaseInput(): void;
