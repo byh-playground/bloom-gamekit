@@ -503,39 +503,66 @@ export function findGroupRoom(options: {
     onWaiting?(waiting: GroupWaiting | null): void;
 }): Promise<GroupInvitation | null>;
 
-export type InviteLink = Readonly<{
+export type LobbySize = 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type InviteLink<Size extends LobbySize = LobbySize> = Readonly<{
     url: string;
     gameCode: string;
     version: string;
     mode: string;
     map?: string;
     role: 'host' | 'join';
+    playerCount: Size;
     expiresAt: number;
     matchId: string;
 }>;
-/** HTTPS/HTTP 게임 주소에서 쿼리와 기존 fragment를 빼고 5분간 유효한 1:1 초대를 만듭니다. */
-export function createInviteLink(options: {
+type InviteRoom<Size extends LobbySize> = Size extends 2 ? Room : GroupRoom;
+type InviteOptions<Size extends LobbySize> = Size extends 2
+    ? Omit<RoomOptions, 'room' | 'namespace' | 'role' | 'version' | 'signal' | 'timeoutMs' | 'collisionCheckMs'>
+    : Omit<GroupRoomOptions, 'room' | 'namespace' | 'role' | 'playerCount' | 'signal' | 'timeoutMs'>;
+export type MultiplayerMatch<Size extends LobbySize = LobbySize> = {
+    matchId: string;
+    room: InviteRoom<Size>;
+    gameCode: string;
+    version: string;
+    mode: string;
+    map?: string;
+    playerCount: Size;
+};
+/** 기본 친구 초대·공개 매칭 UI. onMatch 이후 방의 정리는 게임이 맡습니다. */
+export function mountMultiplayerLobby<Size extends LobbySize = 2>(options: {
+    element: HTMLElement;
+    gameCode: string;
+    version: string;
+    mode?: string;
+    map?: string;
+    playerCount?: Size;
+    url?: string;
+    matchmakingUrl?: string;
+    roomOptions?: InviteOptions<Size>;
+    onMatch(match: MultiplayerMatch<Size>): void;
+    onError?(error: unknown): void;
+}): Readonly<{ cancel(): void; dispose(): void }>;
+/** 초대 유효 시간은 2인 5분, 3~8인 2분입니다. */
+export function createInviteLink<Size extends LobbySize = 2>(options: {
     url: string;
     gameCode: string;
     version: string;
     mode?: string;
     map?: string;
-}): InviteLink & { role: 'host' };
+    playerCount?: Size;
+}): InviteLink<Size> & { role: 'host' };
 /** 초대가 없으면 null, 사용할 수 없는 초대면 code가 invalid, version 또는 expired인 오류입니다. */
 export function readInviteLink(options: {
     url: string;
     gameCode: string;
     version: string;
 }): (InviteLink & { role: 'join' }) | null;
-/** 매칭 서버 없이 방을 엽니다. 실제 상대 연결은 반환한 room.opened를 기다립니다. */
-export function connectInvite(options: {
-    invite: InviteLink;
+/** 2인은 room.opened를 기다립니다. 3~8인은 고정 인원 연결 후 반환합니다. */
+export function connectInvite<Size extends LobbySize>(options: {
+    invite: InviteLink<Size>;
     signal?: AbortSignal;
-    roomOptions?: Omit<
-        RoomOptions,
-        'room' | 'namespace' | 'role' | 'version' | 'signal' | 'timeoutMs' | 'collisionCheckMs'
-    >;
-}): Promise<{ matchId: string; room: Room }>;
+    roomOptions?: InviteOptions<Size>;
+}): Promise<{ matchId: string; room: InviteRoom<Size> }>;
 /** 사용자 동작에서 즉시 호출합니다. manual이면 invite.url을 직접 선택할 수 있게 표시합니다. */
 export function shareInvite(options: {
     invite: InviteLink;

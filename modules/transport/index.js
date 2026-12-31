@@ -1,3 +1,4 @@
+export { mountMultiplayerLobby } from './multiplayer-lobby.js';
 export { WebRTCTransport, createWebRTCPeer } from './webrtc.js';
 export { createInviteLink, readInviteLink, connectInvite, shareInvite } from './invite-link.js';
 export { createNostrRoom } from './room.js';
