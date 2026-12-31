@@ -4,7 +4,7 @@ import { createValueCodec } from '../../../dist/deterministic.js';
 
 class ControlWorld {
     constructor() {
-        this.state = { tick: 0, epoch: -1, players: [], active: [], value: 0 };
+        this.state = { tick: 0, epoch: -1, players: [], active: [], value: 0, commands: [] };
         this.codec = createValueCodec();
         this.maxStepTick = -1;
         this.steps = 0;
@@ -30,6 +30,17 @@ class ControlWorld {
         this.maxStepTick = Math.max(this.maxStepTick, frame.tick);
         this.steps++;
         this.state.value += frame.inputs.reduce((sum, input) => sum + input.input[0], 0);
+        for (const INPUT of frame.inputs) {
+            for (const COMMAND of INPUT.commands) {
+                assert.equal(COMMAND.executeTick, frame.tick);
+                this.state.commands.push({
+                    tick: frame.tick,
+                    sequence: COMMAND.sequence,
+                    from: INPUT.playerId,
+                    value: COMMAND.payload[0],
+                });
+            }
+        }
         this.state.tick++;
     }
 }
@@ -231,9 +242,17 @@ try {
                 R?.staged.size === R?.participants.length &&
                 s._transition?.applied;
             if (!guardRace && s.activePlayers.length === 4 && COMMIT_PENDING) {
-                const RESULT = s.advance(Uint8Array.of(255), { minimumActivePlayers: 3 });
+                const RESULT = s.advance(Uint8Array.of(255), {
+                    minimumActivePlayers: 3,
+                    commands: [Uint8Array.of(99)],
+                });
                 if (s.activePlayers.length < 3) {
                     assert.equal(RESULT.status, 'held', 'post-poll minimum guard stops subquorum simulation');
+                    assert.equal(
+                        RESULT.commandSubmission,
+                        undefined,
+                        'guarded rejected command has no reservation receipt',
+                    );
                     guardRace = true;
                 }
             } else {
@@ -304,14 +323,49 @@ try {
         'reconnection restores stable progress without speculative advance',
     );
     assert.equal(new Set(JOINED.map((s) => s.getStateHash())).size, 1, 'same confirmed recovered state');
+    assert.ok(
+        MESH.worlds.slice(0, 3).every((w) => w.state.commands.length === 0),
+        'rejected pre-poll one-shot never migrates into restored majority',
+    );
     const BEFORE = JOINED[0].tick;
+    let receipt;
+    MESH.pulse((s, i) => {
+        if (i === 0) {
+            receipt = s.advance(Uint8Array.of(2), {
+                minimumActivePlayers: 3,
+                commands: [Uint8Array.of(7)],
+            }).commandSubmission;
+        } else if (i < 3) {
+            s.advance(Uint8Array.of(2), { minimumActivePlayers: 3 });
+        } else {
+            s.pumpControl();
+        }
+    });
+    assert.equal(receipt?.status, 'submitted', 'healthy majority atomically reserves command batch');
+    assert.equal(receipt.commandSequences.length, 1);
+    const COMMAND = receipt.commands[0];
+    assert.ok(COMMAND.executeTick >= BEFORE, 'receipt exposes global reservation tick');
     MESH.until(
         (s, i) => (i < 3 ? s.advance(Uint8Array.of(2), { minimumActivePlayers: 3 }) : s.pumpControl()),
-        () => JOINED.every((s) => s.tick > BEFORE + 4),
+        () => JOINED.every((s) => s.confirmedTick >= Math.max(BEFORE + 4, COMMAND.executeTick)),
         500,
         'advance resumes above caller quorum',
     );
     assert.ok(JOINED.every((s) => s._lastInput[0] === 2));
+    assert.ok(
+        MESH.worlds
+            .slice(0, 3)
+            .every(
+                (w) =>
+                    w.state.commands.length === 1 &&
+                    w.state.commands[0].tick === COMMAND.executeTick &&
+                    w.state.commands[0].sequence === COMMAND.sequence &&
+                    w.state.commands[0].from === 'A' &&
+                    w.state.commands[0].value === 7,
+            ),
+        'accepted one-shot executes exactly once at its receipt tick, rejected one never executes',
+    );
+
     assert.throws(() => JOINED[0].advance(Uint8Array.of(1), { minimumActivePlayers: 0 }), /minimumActivePlayers/);
     console.log(
         JSON.stringify({
@@ -320,6 +374,8 @@ try {
             priorTick: LAST_SIM_TICK,
             reconnectedTick: BEFORE,
             advancedTick: JOINED[0].tick,
+            acceptedCommandTick: COMMAND.executeTick,
+            acceptedCommandSequence: COMMAND.sequence,
             branch: JOINED[0].metrics.branch,
         }),
     );

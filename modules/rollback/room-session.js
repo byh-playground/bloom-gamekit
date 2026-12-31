@@ -2071,12 +2071,15 @@ export class RoomSession {
             ...(this.failure ? { failure: this.failure } : {}),
         };
     }
-    advance(input = this._lastInput, { minimumActivePlayers = 1 } = {}) {
+    advance(input = this._lastInput, { minimumActivePlayers = 1, commands } = {}) {
         if (this.closed) {
             throw new Error('room session closed');
         }
         if (minimumActivePlayers !== 1) {
             integer(minimumActivePlayers, 'minimumActivePlayers', 1, this.membership.maxPlayers);
+        }
+        if (commands !== undefined && !Array.isArray(commands)) {
+            throw new TypeError('commands');
         }
         const SAMPLE = bytes(input);
         if (SAMPLE.length !== this.inputSize) {
@@ -2117,8 +2120,17 @@ export class RoomSession {
         if (minimumActivePlayers !== 1) {
             this._lastInput = SAMPLE.slice();
         }
+        // Reserve a command batch on the checked current Core, never on the
+        // earlier membership that the control poll may have replaced.
+        const COMMAND_SUBMISSION =
+            commands?.length && this.ready && this._core.status === 'running'
+                ? this.submitInput(SAMPLE, { commands })
+                : null;
         const RESULT = this._core.advance(SAMPLE);
         RESULT.tick = this.tick;
+        if (COMMAND_SUBMISSION) {
+            RESULT.commandSubmission = COMMAND_SUBMISSION;
+        }
         return RESULT;
     }
     submitInput(input, options) {

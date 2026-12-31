@@ -1,6 +1,6 @@
 ## v0.87.4 (2026-12-31)
 
-- `RoomSession.pumpControl()`로 게임 입력·시뮬레이션을 진행하지 않고도 Availability 복구 참가를 지속합니다. 소비 게임이 `advance(input, { minimumActivePlayers })`로 지정한 활성 참가자 하한을 내부 poll 이후 새 시뮬레이션 직전에 확인하므로 같은 호출의 membership 교체로 기준 이하가 된 경우 입력 실행을 막습니다. 지정하지 않은 기본 동작과 SDK 정족수 정책은 변경하지 않습니다.
+- `RoomSession.pumpControl()`로 게임 입력·시뮬레이션을 진행하지 않고도 Availability 복구 참가를 지속합니다. 소비 게임이 `advance(input, { minimumActivePlayers })`로 지정한 활성 참가자 하한을 내부 poll 이후 새 시뮬레이션 직전에 확인하므로 같은 호출의 membership 교체로 기준 이하가 된 경우 입력 실행을 막습니다. 같은 호출의 선택적 commands 배치를 실제 현재 Core에 예약하고 전역 tick/sequence 영수증을 반환하여 이전 명부에 미리 등록되는 입력 경합도 방지합니다. 지정하지 않은 기본 동작과 SDK 정족수 정책은 변경하지 않습니다.
 
 ## v0.87.3 (2026-12-31)
 
