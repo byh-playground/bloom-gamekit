@@ -250,6 +250,18 @@ export class RoomSession {
                     this._attach(event.peerId, event.transport);
                 }
                 if (event.type === 'peer-disconnected') {
+                    if (this._availability) {
+                        const LINK = this._links.get(event.peerId);
+                        if (LINK) {
+                            LINK.available = false;
+                            LINK.queue.length = 0;
+                            LINK.queuedBytes = 0;
+                            LINK.incoming = null;
+                            LINK.branchIncoming = null;
+                            LINK.future.length = 0;
+                        }
+                        this._availability.invalidatePeer(event.peerId);
+                    }
                     if (
                         !this.players.includes(event.peerId) &&
                         !this._transition?.participants.includes(event.peerId)
@@ -741,18 +753,40 @@ export class RoomSession {
             this._receiveWire(id, link, PACKET);
         }
     }
+    _availabilityLinkReady(id) {
+        if (id === this.localPlayerId) {
+            return true;
+        }
+        const LINK = this._links.get(id);
+        if (!LINK || LINK.available === false || this.room?.transports?.get(id) !== LINK.transport) {
+            return false;
+        }
+        const STATE = LINK.transport.state;
+        return STATE === undefined || STATE === 'open';
+    }
+    _currentAvailabilityMessage(message) {
+        return (
+            !this._availability ||
+            !message.link ||
+            (this._links.get(message.from) === message.link && this._availabilityLinkReady(message.from))
+        );
+    }
     _attach(id, transport) {
         if (!RoomSessionRules.idValid(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
             return;
         }
         const OLD = this._links.get(id);
-        if (OLD?.transport === transport) {
+        if (OLD?.transport === transport && OLD?.available !== false) {
             return;
+        }
+        if (OLD) {
+            this._availability?.invalidatePeer(id);
         }
         OLD?.unsubscribe?.();
         OLD?.detachCore?.();
         const LINK = {
             transport,
+            available: true,
             queue: [],
             queuedBytes: 0,
             incoming: null,
@@ -788,6 +822,9 @@ export class RoomSession {
         );
     }
     _receiveWire(id, link, raw) {
+        if (this._availability && !this._availabilityLinkReady(id)) {
+            return;
+        }
         try {
             let data = bytes(raw);
             if (
@@ -934,6 +971,7 @@ export class RoomSession {
                     from: id,
                     value: VALUE,
                     size: TOTAL,
+                    ...(this._availability ? { link } : {}),
                 });
                 this._incomingBytes += TOTAL;
             }
@@ -999,7 +1037,10 @@ export class RoomSession {
         }
     }
     _flush() {
-        for (const LINK of this._links.values()) {
+        for (const [ID, LINK] of this._links) {
+            if (this._availability && !this._availabilityLinkReady(ID)) {
+                continue;
+            }
             let count = 0;
             while (LINK.queue.length && count++ < 16) {
                 const DATA = LINK.queue[0];
@@ -1831,7 +1872,7 @@ export class RoomSession {
             while (this._incoming.length) {
                 const MESSAGE = this._incoming.shift();
                 this._incomingBytes -= MESSAGE.size ?? 0;
-                if (MESSAGE.value?.op === 'retire') {
+                if (MESSAGE.value?.op === 'retire' && this._currentAvailabilityMessage(MESSAGE)) {
                     this._handle(MESSAGE.from, MESSAGE.value);
                 }
             }
@@ -1875,7 +1916,9 @@ export class RoomSession {
             ) {
                 const MESSAGE = this._incoming.shift();
                 this._incomingBytes -= MESSAGE.size ?? 0;
-                this._handle(MESSAGE.from, MESSAGE.value);
+                if (this._currentAvailabilityMessage(MESSAGE)) {
+                    this._handle(MESSAGE.from, MESSAGE.value);
+                }
             }
             if (this._departing) {
                 // A commit can remove this peer while draining messages; departure must bypass join deadlines.
