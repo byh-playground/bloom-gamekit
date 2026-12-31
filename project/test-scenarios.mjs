@@ -144,6 +144,7 @@ const SUITES = {
     availability: [
         'modules/rollback/tests/availability-mesh.e2e.mjs',
         'modules/rollback/tests/availability-control-pump.e2e.mjs',
+        'modules/rollback/tests/availability-certificate.e2e.mjs',
         'modules/rollback/scripts/availability-browser.mjs',
     ],
     demo: ['modules/rollback/scripts/demo-check.mjs'],

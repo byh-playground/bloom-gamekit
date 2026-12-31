@@ -427,7 +427,13 @@ export class Availability {
         const LATEST_TICK = Math.max(...votes.map(([, v]) => v.tick));
         // After *all* pumps paused, prefer the furthest retained progress. The
         // shared coordinator breaks an equal-tick tie, not a stale branch's lead.
-        const ANCHOR = votes.find(([id, v]) => id === this.anchorId && (!ALL_RESUMED || v.tick === LATEST_TICK))?.[0];
+        // A returning peer can have a different local anchor from retained peers.
+        // Decisions must use only the same certified votes on every replica.
+        // Preserve a responsive anchor only if the eligible voters agree.
+        const SHARED_ANCHOR = votes[0][1].anchorId;
+        const ANCHOR = votes.every(([, v]) => v.anchorId === SHARED_ANCHOR)
+            ? votes.find(([id, v]) => id === SHARED_ANCHOR && (!ALL_RESUMED || v.tick === LATEST_TICK))?.[0]
+            : undefined;
         if (!donor) {
             donor = ANCHOR ?? votes.sort((a, b) => b[1].tick - a[1].tick || compareIds(a[0], b[0]))[0][0];
         }
@@ -590,7 +596,8 @@ export class Availability {
                 (V.eligible && !V.pumping) ||
                 !Array.isArray(V.activePlayers) ||
                 V.activePlayers.some((id) => !S.players.includes(id)) ||
-                !S.players.includes(V.coordinatorId)
+                !S.players.includes(V.coordinatorId) ||
+                !S.players.includes(V.anchorId)
             ) {
                 throw new Error('invalid availability vote');
             }
