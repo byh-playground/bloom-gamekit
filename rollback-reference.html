@@ -360,7 +360,7 @@
       return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.87.1";
+  var VERSION = "0.87.2";
   var RollbackSharedProtocol = class _RollbackSharedProtocol {
     /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
     static beginPacket(type, sequence, tag = 0) {
@@ -7299,6 +7299,7 @@
   };
 
   // dist/transport.js
+  var GROUP_ROOM_OCCUPANCY_PROBE_MS = 1200;
   var ReplayChanges2 = class {
     /**
      * 확정 입력이 바뀐 지점만 읽습니다. 원본이 잘리거나 손상되면 프레임을 만들기 전에 중단합니다.
@@ -9681,7 +9682,7 @@
             this.#phase = "collecting";
             this.#advertise();
           }
-        }, 1200);
+        }, GROUP_ROOM_OCCUPANCY_PROBE_MS);
       } else {
         this.#send("*", "discover");
       }
@@ -12353,6 +12354,12 @@
     };
   };
   var RoomResumeIdentityRules = class _RoomResumeIdentityRules {
+    static scopeNamespace(namespace, fixedGroup = false) {
+      if (typeof namespace !== "string" || !namespace.trim() || typeof fixedGroup !== "boolean") {
+        throw new TypeError("resume namespace");
+      }
+      return fixedGroup ? namespace + ":fixed-v1" : namespace;
+    }
     static unreadable(error) {
       return error instanceof SaveError && error.kind === "unreadable";
     }
@@ -12367,7 +12374,7 @@
           if (VALUE === null) {
             return;
           }
-          if (!VALUE || typeof VALUE !== "object" || VALUE.namespace !== namespace || VALUE.room !== room || !HEX322.test(VALUE.id) || !HEX322.test(VALUE.secret) || !Number.isSafeInteger(VALUE.createdAt) || !Number.isSafeInteger(VALUE.expiresAt) || VALUE.expiresAt - VALUE.createdAt > DAY_MS || VALUE.sessionId !== null && (typeof VALUE.sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(VALUE.sessionId)) || !Array.isArray(VALUE.players) || VALUE.players.length > 5 || VALUE.players.some((id) => !HEX322.test(id)) || new Set(VALUE.players).size !== VALUE.players.length || !Number.isSafeInteger(VALUE.epoch) || VALUE.epoch < 0 || VALUE.epoch > 65534 || VALUE.coordinatorId !== null && !VALUE.players.includes(VALUE.coordinatorId)) {
+          if (!VALUE || typeof VALUE !== "object" || VALUE.namespace !== namespace || VALUE.room !== room || !HEX322.test(VALUE.id) || !HEX322.test(VALUE.secret) || !Number.isSafeInteger(VALUE.createdAt) || !Number.isSafeInteger(VALUE.expiresAt) || VALUE.expiresAt - VALUE.createdAt > DAY_MS || VALUE.sessionId !== null && (typeof VALUE.sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(VALUE.sessionId)) || !Array.isArray(VALUE.players) || VALUE.players.length > 5 || VALUE.players.some((id) => !HEX322.test(id)) || new Set(VALUE.players).size !== VALUE.players.length || VALUE.fixedHostId !== void 0 && (!VALUE.players.includes(VALUE.fixedHostId) || typeof VALUE.fixedArmed !== "boolean") || !Number.isSafeInteger(VALUE.epoch) || VALUE.epoch < 0 || VALUE.epoch > 65534 || VALUE.coordinatorId !== null && !VALUE.players.includes(VALUE.coordinatorId)) {
             throw new TypeError("resume identity record");
           }
         }
@@ -12384,9 +12391,14 @@
       return { lifetimeMs, reset };
     }
     /** Discards the stored room identity, readable or not. */
-    static async resetRoomResume(resume, scope) {
+    static async resetRoomResume(resume, { namespace, room, fixedGroup = false }) {
       _RoomResumeIdentityRules.resumeOptions(resume);
-      const RECORD = createResumeRecord(_RoomResumeIdentityRules.identitySave(resume, scope));
+      const RECORD = createResumeRecord(
+        _RoomResumeIdentityRules.identitySave(resume, {
+          namespace: _RoomResumeIdentityRules.scopeNamespace(namespace, fixedGroup),
+          room
+        })
+      );
       try {
         await RECORD.open(true);
       } finally {
@@ -12395,6 +12407,7 @@
     }
   };
   var RESET_ROOM_RESUME = RoomResumeIdentityRules.resetRoomResume;
+  var ROOM_RESUME_NAMESPACE = RoomResumeIdentityRules.scopeNamespace;
   var HEX322 = /^[0-9a-f]{64}$/;
   var DAY_MS = 24 * 60 * 60 * 1e3;
   var INVALID = "invalid resume record; explicitly reset for a fresh room";
@@ -12545,7 +12558,9 @@
         sessionId: saved.sessionId,
         coordinatorId: saved.coordinatorId,
         epoch: saved.epoch,
-        players: [...saved.players]
+        players: [...saved.players],
+        fixedHostId: saved.fixedHostId,
+        fixedArmed: saved.fixedArmed
       };
       return {
         metadata: this.#metadata,
@@ -12573,11 +12588,12 @@
       this.#record.release();
     };
     #persist(value) {
-      this.#record.write((draft) => {
+      return this.#record.write((draft) => {
         draft.identity = value;
-      }).catch((error) => {
+      }).then(() => true).catch((error) => {
         this.#close();
         (0, this.#onWriteFailure)(error);
+        return false;
       });
     }
     #update = (value) => {
@@ -12587,13 +12603,156 @@
           ...value,
           players: [...value.players]
         };
-        this.#persist(this.#recordValue);
+        return this.#persist(this.#recordValue);
       }
+      return Promise.resolve(false);
     };
     #forget = () => {
       this.#forgotten = true;
-      this.#persist(null);
+      return this.#persist(null);
     };
+  };
+  var FixedGroupBarrier = class {
+    constructor({ count, self: self2, host = null, resumed = null, send, connect, commit, start, fail }) {
+      this.count = count;
+      this.self = self2;
+      this.host = resumed?.fixedHostId ?? host;
+      this.players = resumed?.players ?? null;
+      this.phase = resumed ? "recovering" : "forming";
+      this.ready = /* @__PURE__ */ new Set();
+      this.committed = /* @__PURE__ */ new Set();
+      this.armed = /* @__PURE__ */ new Set();
+      this.released = /* @__PURE__ */ new Set();
+      this.send = send;
+      this.connect = connect;
+      this.commit = commit;
+      this.start = start;
+      this.fail = fail;
+    }
+    setHost(host) {
+      if (this.host && this.host !== host) {
+        throw new Error("fixed group initial host changed");
+      }
+      this.host = host;
+    }
+    get committedRoster() {
+      return this.phase === "forming" || this.phase === "preparing" ? null : this.players;
+    }
+    connected(links) {
+      return this.players && this.players.every((id) => id === this.self || links.has(id));
+    }
+    matches(players) {
+      return !!this.players && this.players.join("\n") === players?.join("\n");
+    }
+    pulse(links) {
+      if (this.phase === "forming" && this.host === this.self && links.size === this.count - 1) {
+        this.players = Object.freeze([this.self, ...links.keys()].sort());
+        this.phase = "preparing";
+        this.connect(this.players);
+      }
+      if (this.phase === "preparing") {
+        if (this.host === this.self) {
+          this.send("*", "fixed-prepare", this.players);
+        }
+        if (this.connected(links)) {
+          if (this.host === this.self) {
+            this.ready.add(this.self);
+          } else {
+            this.send(this.host, "fixed-ready", this.players);
+          }
+        }
+        if (this.host === this.self && this.ready.size === this.count && this.connected(links)) {
+          this.install();
+        }
+      } else if (this.phase === "committing" && this.host === this.self) {
+        this.send("*", "fixed-commit", this.players);
+      } else if (this.phase === "committed") {
+        if (this.host === this.self) {
+          this.send("*", "fixed-commit", this.players);
+          if (this.committed.size === this.count && this.connected(links)) {
+            this.arm();
+          }
+        } else {
+          this.send(this.host, "fixed-committed", this.players);
+        }
+      } else if (this.phase === "arming" && this.host === this.self) {
+        this.send("*", "fixed-arm", this.players);
+      } else if (this.phase === "armed") {
+        if (this.host === this.self) {
+          this.send("*", "fixed-arm", this.players);
+          if (this.armed.size === this.count && this.connected(links)) {
+            this.phase = "releasing";
+            this.released.add(this.self);
+          }
+        } else {
+          this.send(this.host, "fixed-armed", this.players);
+        }
+      } else if (this.phase === "releasing" && this.host === this.self) {
+        this.send("*", "fixed-release", this.players);
+        if (this.released.size === this.count) {
+          this.phase = "started";
+          this.start();
+        }
+      }
+    }
+    receive(from, op, players, links) {
+      if (op === "fixed-prepare" && from === this.host && this.host !== this.self && this.phase === "forming") {
+        this.players = Object.freeze([...players]);
+        this.phase = "preparing";
+        this.connect(players);
+      }
+      if (!this.matches(players) || !players.includes(from)) {
+        return;
+      }
+      if (op === "fixed-ready" && this.host === this.self && this.phase === "preparing" && links.has(from)) {
+        this.ready.add(from);
+      } else if (op === "fixed-commit" && from === this.host && this.phase === "preparing" && this.connected(links)) {
+        this.install();
+      } else if (op === "fixed-committed" && this.host === this.self && ["committing", "committed"].includes(this.phase)) {
+        this.committed.add(from);
+      } else if (op === "fixed-arm" && from === this.host && this.phase === "committed" && this.connected(links)) {
+        this.arm();
+      } else if (op === "fixed-arm" && from === this.host && this.phase === "armed") {
+        this.send(this.host, "fixed-armed", this.players);
+      } else if (op === "fixed-armed" && this.host === this.self && ["arming", "armed"].includes(this.phase)) {
+        this.armed.add(from);
+      } else if (op === "fixed-release" && from === this.host && this.phase === "armed") {
+        this.phase = "started";
+        this.send(this.host, "fixed-released", this.players);
+        this.start();
+      } else if (op === "fixed-release" && from === this.host && this.phase === "started") {
+        this.send(this.host, "fixed-released", this.players);
+      } else if (op === "fixed-released" && this.host === this.self && this.phase === "releasing") {
+        this.released.add(from);
+      }
+    }
+    install() {
+      this.phase = "committing";
+      this.commit(this.players, this.host, false).then((saved) => {
+        if (!saved) {
+          this.fail("fixed group roster persistence failed");
+          return;
+        }
+        this.phase = "committed";
+        this.committed.add(this.self);
+      }).catch((error) => this.fail(error.message));
+    }
+    arm() {
+      this.phase = "arming";
+      this.commit(this.players, this.host, true).then((saved) => {
+        if (!saved) {
+          this.fail("fixed group arm persistence failed");
+          return;
+        }
+        this.phase = "armed";
+        this.armed.add(this.self);
+      }).catch((error) => this.fail(error.message));
+    }
+    authorizeRecovery() {
+      if (this.phase === "recovering") {
+        this.phase = "started";
+      }
+    }
   };
   var DynamicRoom = class _DynamicRoom {
     static validId(value) {
@@ -12613,10 +12772,51 @@
   var PROBE_MAGIC = new Uint8Array([66, 77, 68, 89, 78, 80, 82, 49]);
   var MAX_SIGNAL_BYTES = 128 * 1024;
   var MAX_BACKLOG_BYTES = 2 * 1024 * 1024;
+  var DynamicTransportInbox = class {
+    constructor(retain, overflow) {
+      this.awaitingFirst = retain;
+      this.overflow = overflow;
+      this.handlers = /* @__PURE__ */ new Set();
+      this.queue = [];
+      this.bytes = 0;
+    }
+    push(bytes) {
+      if (this.awaitingFirst && this.handlers.size === 0) {
+        if (this.queue.length >= 32 || this.bytes + bytes.byteLength > MAX_BACKLOG_BYTES) {
+          this.overflow();
+          return;
+        }
+        this.queue.push(bytes.slice());
+        this.bytes += bytes.byteLength;
+        return;
+      }
+      for (const FN of [...this.handlers]) {
+        FN(bytes);
+      }
+    }
+    subscribe = (fn) => {
+      if (typeof fn !== "function") {
+        throw new TypeError("dynamic transport subscriber");
+      }
+      this.handlers.add(fn);
+      if (this.awaitingFirst) {
+        this.awaitingFirst = false;
+        for (const BYTES22 of this.queue.splice(0)) {
+          fn(BYTES22);
+        }
+        this.bytes = 0;
+      }
+      return () => this.handlers.delete(fn);
+    };
+  };
   async function createNostrDynamicRoom(...args) {
     return new NostrDynamicRoom().open(...args);
   }
   var NostrDynamicRoom = class {
+    #fixed;
+    #fixedMode;
+    #fixedProbeUntil;
+    #persistedResume;
     #role;
     #room;
     #maxPlayers;
@@ -12680,6 +12880,8 @@
       retryMs = 1500,
       advertiseIntervalMs = 5e3,
       resume,
+      fixedGroup = false,
+      prepareFixedStart,
       resumeProbeMs = 1500,
       relays,
       rtcConfig,
@@ -12692,6 +12894,18 @@
       authorizeJoin = () => true
     } = {}) {
       const OWNER = this;
+      this.#fixedMode = fixedGroup;
+      this.#fixedProbeUntil = 0;
+      this.#persistedResume = Promise.resolve(false);
+      if (typeof fixedGroup !== "boolean" || fixedGroup && (!resume || maxPlayers < 2)) {
+        throw new TypeError("fixed group requires 2-5 players and resume storage");
+      }
+      if (prepareFixedStart !== void 0 && (!fixedGroup || typeof prepareFixedStart !== "function")) {
+        throw new TypeError("prepareFixedStart requires fixedGroup and a callback");
+      }
+      if (fixedGroup) {
+        namespace = ROOM_RESUME_NAMESPACE(namespace, true);
+      }
       this.#role = role;
       this.#room = room;
       this.#maxPlayers = maxPlayers;
@@ -12812,8 +13026,18 @@
         this.#resumeIdentity.identity.close();
         throw new Error("resume session does not match expectedSessionId; explicitly reset");
       }
+      if (this.#fixedMode && (this.#expectedSessionId !== void 0 && !this.#resumed || this.#resumed && this.#expectedSessionId === void 0)) {
+        this.#signaler.close();
+        this.#resumeIdentity.identity.close();
+        throw new Error("fixed group resume requires the original identity and expected session; explicitly reset");
+      }
+      if (this.#fixedMode && SAVED?.sessionId && (!SAVED.fixedArmed || !SAVED.fixedHostId || SAVED.players.length !== this.#maxPlayers || !this.#resumed)) {
+        this.#signaler.close();
+        this.#resumeIdentity.identity.close();
+        throw new Error("incomplete fixed group; explicitly reset");
+      }
       this.#resumeTargets = new Set(this.#resumed ? SAVED.players : []);
-      this.#establishing = this.#role === "join" || this.#resumed;
+      this.#establishing = this.#role === "join" || this.#resumed || this.#fixedMode;
       this.#incarnations = /* @__PURE__ */ new Map([[this.#self, this.#incarnation]]);
       this.#resumeApproved = /* @__PURE__ */ new Set();
       this.#resumeChecks = /* @__PURE__ */ new Map();
@@ -12825,10 +13049,56 @@
       this.#meshPlayers = new Set(this.#players);
       this.#meshUntil = this.#resumed ? Infinity : 0;
       this.#hasBeenAdmitted = this.#players.includes(this.#self);
-      this.#allowBranchReconnect = false;
+      this.#allowBranchReconnect = this.#fixedMode && this.#resumed;
       this.#disposed = false;
       this.#settled = false;
       this.#backlogBytes = 0;
+      if (this.#fixedMode && !this.#resumed && this.#role === "host") {
+        this.#fixedProbeUntil = NOW_MS2() + GROUP_ROOM_OCCUPANCY_PROBE_MS;
+      }
+      if (this.#fixedMode) {
+        this.#fixed = new FixedGroupBarrier({
+          count: this.#maxPlayers,
+          self: this.#self,
+          host: this.#coordinatorId,
+          resumed: this.#resumed ? SAVED : null,
+          send: (to, op, players) => this.#send(to, op, { players }),
+          connect: (players) => {
+            this.#inviteMesh(players);
+            for (const ID of players) {
+              if (ID !== this.#self) {
+                this.#ensurePeer(ID).catch(() => {
+                });
+              }
+            }
+          },
+          commit: async (players, host, armed) => {
+            if (this.#disposed) {
+              return false;
+            }
+            if (!armed) {
+              this.#setRoster({ epoch: 1, players, coordinatorId: host, allowBranchReconnect: true });
+            } else if (prepareFixedStart) {
+              await prepareFixedStart(
+                Object.freeze({
+                  sessionId: this.#sessionId,
+                  initialHostId: host,
+                  localPlayerId: this.#self,
+                  players: Object.freeze([...players]),
+                  epoch: this.#epoch,
+                  room: this.#room
+                })
+              );
+            }
+            if (this.#disposed) {
+              return false;
+            }
+            return this.#saveResume({ fixedHostId: host, fixedArmed: armed });
+          },
+          start: () => this.#finish(),
+          fail: this.#close
+        });
+      }
       let nextAdvertisement = 0;
       this.#ready = new Promise((resolve, reject) => {
         this.#readyResolve = resolve;
@@ -12839,6 +13109,9 @@
         role: this.#role,
         maxPlayers: this.#maxPlayers,
         resumed: this.#resumed,
+        get initialHostId() {
+          return OWNER.#fixed?.host;
+        },
         get resumePeerId() {
           return OWNER.#resumePeerId;
         },
@@ -12894,8 +13167,11 @@
         reconnect(id) {
           return OWNER.#ensurePeer(id, true);
         },
+        flushResume() {
+          return OWNER.#persistedResume;
+        },
         forgetResume() {
-          OWNER.#resumeIdentity?.forget();
+          OWNER.#persistedResume = OWNER.#resumeIdentity?.forget() ?? Promise.resolve(false);
         },
         disconnect(id) {
           if (!DynamicRoom.validId(id) || id === OWNER.#self) {
@@ -12967,11 +13243,14 @@
             this.#forgetBacklog(KEY2);
           }
         }
-        if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement) {
+        if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement && NOW >= this.#fixedProbeUntil) {
           nextAdvertisement = NOW + advertiseIntervalMs;
           this.#advertise();
         }
-        if (!this.#settled && this.#establishing) {
+        if (this.#fixed && !this.#resumed && !this.#settled) {
+          this.#fixed.pulse(this.#transports);
+        }
+        if (!this.#settled && this.#establishing && (this.#role !== "host" || this.#resumed) || this.#fixedMode && this.#resumed && this.#transports.size < this.#maxPlayers - 1) {
           if (this.#resumed) {
             this.#send("*", "discover", {
               resumeSession: this.#sessionId
@@ -13029,7 +13308,9 @@
       });
       if (!this.#disposed) {
         this.#saveResume();
-        if (!this.#establishing) {
+        if (this.#fixed && !this.#resumed && this.#role === "host") {
+          this.#send("*", "discover");
+        } else if (!this.#establishing) {
           this.#advertise();
           this.#finish();
         } else {
@@ -13316,7 +13597,13 @@
         }
       };
     };
-    #saveResume() {
+    #saveResume(fixedOverride) {
+      if (this.#fixedMode && !fixedOverride && !this.#fixed?.committedRoster) {
+        return Promise.resolve(false);
+      }
+      if (this.#fixedMode && !fixedOverride && this.#fixed?.phase !== "started") {
+        return Promise.resolve(false);
+      }
       if (!this.#resumeIdentity || !this.#sessionId) {
         return;
       }
@@ -13327,12 +13614,14 @@
       if (this.#players.includes(this.#self)) {
         this.#hasBeenAdmitted = true;
       }
-      this.#resumeIdentity.update({
+      this.#persistedResume = this.#resumeIdentity.update({
         sessionId: this.#sessionId,
         coordinatorId: this.#coordinatorId,
         epoch: this.#epoch,
-        players: this.#players
+        players: this.#players,
+        ...this.#fixedMode ? fixedOverride ?? { fixedHostId: this.#fixed.host, fixedArmed: true } : {}
       });
+      return this.#persistedResume;
     }
     #acceptIncarnations(value, next) {
       if (!value || typeof value !== "object") {
@@ -13347,7 +13636,10 @@
       }
     }
     #wrapTransport(link, raw) {
-      const HANDLERS = /* @__PURE__ */ new Set();
+      const INBOX = new DynamicTransportInbox(
+        this.#fixedMode,
+        () => this.#failLink(link, new Error("fixed group transport startup backlog capacity"))
+      );
       link.removeRaw = raw.subscribe((bytes) => {
         if (bytes.length === 25 && PROBE_MAGIC.every((value, i) => bytes[i] === value)) {
           if (bytes[8] === 1) {
@@ -13359,9 +13651,7 @@
           }
           return;
         }
-        for (const FN of [...HANDLERS]) {
-          FN(bytes);
-        }
+        INBOX.push(bytes);
       });
       return {
         get state() {
@@ -13372,13 +13662,7 @@
         },
         send: (data) => raw.send(data),
         close: () => link.peer.close(),
-        subscribe(fn) {
-          if (typeof fn !== "function") {
-            throw new TypeError("dynamic transport subscriber");
-          }
-          HANDLERS.add(fn);
-          return () => HANDLERS.delete(fn);
-        },
+        subscribe: INBOX.subscribe,
         subscribeStatus: (fn) => raw.subscribeStatus?.(fn) ?? (() => {
         })
       };
@@ -13517,8 +13801,9 @@
           transport: TRANSPORT,
           generation: link.generation
         });
-        if (!this.#disposed && this.#establishing && (link.id === this.#coordinatorId || this.#resumed && this.#coordinatorId === this.#self)) {
+        if (!this.#disposed && this.#establishing && (!this.#fixedMode || this.#resumed) && (this.#fixedMode ? this.#resumed && this.#resumeApproved.has(link.id) : link.id === this.#coordinatorId || this.#resumed && this.#coordinatorId === this.#self)) {
           this.#resumePeerId ??= link.id;
+          this.#fixed?.authorizeRecovery();
           this.#finish();
         }
       }).catch((error) => this.#failLink(link, error));
@@ -13585,17 +13870,20 @@
       }
     }
     #advertise(to = "*") {
-      if (this.#coordinatorId !== this.#self || this.#resumed && !this.#settled) {
+      if (this.#coordinatorId !== this.#self || NOW_MS2() < this.#fixedProbeUntil || this.#resumed && !this.#settled || this.#fixed?.players && this.#fixed.phase !== "started" && (to === "*" || this.#fixed.players.includes(to))) {
         return;
       }
       this.#send(to, "hello", {
         players: this.#players,
         maxPlayers: this.#maxPlayers,
-        accepting: this.#players.length < this.#maxPlayers
+        accepting: this.#players.length < this.#maxPlayers && !this.#fixed?.players
       });
     }
     #inviteMesh(value) {
       const NEXT = DynamicRoom.roster(value, this.#maxPlayers);
+      if (this.#fixed?.players && NEXT.some((id) => !this.#fixed.players.includes(id))) {
+        throw new Error("fixed mesh must use original roster");
+      }
       if (!NEXT.includes(this.#self) || !NEXT.includes(this.#coordinatorId)) {
         throw new TypeError("dynamic mesh requires local player and coordinator");
       }
@@ -13618,6 +13906,9 @@
         throw new Error("dynamic room closed");
       }
       const NEXT = DynamicRoom.roster(value?.players, this.#maxPlayers), NEXT_EPOCH = INTEGER2(value?.epoch, "epoch", 0, 65534);
+      if (this.#fixed?.players && !this.#fixed.matches(NEXT)) {
+        throw new Error("fixed roster cannot change");
+      }
       if (!DynamicRoom.validId(value?.coordinatorId) || !NEXT.includes(value.coordinatorId)) {
         throw new TypeError("dynamic roster coordinator");
       }
@@ -13707,7 +13998,7 @@
         return;
       }
       if (M.op === "discover") {
-        if (M.resumeSession === this.#sessionId && this.#players.includes(FROM) && DynamicRoom.validId(M.incarnation)) {
+        if (M.resumeSession === this.#sessionId && this.#players.includes(FROM) && (!this.#fixedMode || this.#fixed.phase === "started") && DynamicRoom.validId(M.incarnation)) {
           this.#send(FROM, "resume-hello", {
             targetIncarnation: M.incarnation,
             players: this.#players,
@@ -13718,7 +14009,7 @@
         }
         return;
       }
-      if (M.op === "resume-hello" && this.#resumed && !this.#settled && M.sessionId === this.#sessionId && this.#players.includes(FROM) && DynamicRoom.validId(M.incarnation)) {
+      if (M.op === "resume-hello" && this.#resumed && (!this.#settled || this.#fixedMode && !this.#transports.has(FROM)) && M.sessionId === this.#sessionId && this.#players.includes(FROM) && DynamicRoom.validId(M.incarnation)) {
         let next;
         try {
           next = DynamicRoom.roster(M.players, this.#maxPlayers);
@@ -13727,6 +14018,18 @@
           return;
         }
         if (!next.includes(this.#self) || !next.includes(FROM) || !next.includes(M.coordinatorId)) {
+          return;
+        }
+        if (this.#fixedMode) {
+          if (!this.#fixed.matches(next) || M.targetIncarnation !== this.#incarnation || M.epoch < this.#epoch) {
+            return;
+          }
+          if (this.#resumeApproved.has(FROM)) {
+            return;
+          }
+          this.#incarnations.set(FROM, M.incarnation);
+          this.#ensurePeer(FROM).catch(() => {
+          });
           return;
         }
         this.#players = next;
@@ -13744,10 +14047,18 @@
         }
         return;
       }
+      if (this.#fixedMode && !this.#resumed && this.#role === "host" && M.op === "hello" && FROM !== this.#self && M.coordinatorId === FROM && DynamicRoom.validId(M.sessionId) && M.sessionId !== this.#sessionId) {
+        if (this.#fixed.phase === "forming") {
+          this.#close("room code is already in use");
+        } else {
+          this.#advertise(FROM);
+        }
+        return;
+      }
       if (M.op === "hello" && this.#expectedSessionId !== void 0 && M.sessionId !== this.#expectedSessionId) {
         return;
       }
-      if (M.op === "hello" && !this.#resumed && !this.#settled && this.#role === "join" && M.coordinatorId === FROM && DynamicRoom.validId(M.sessionId)) {
+      if (M.op === "hello" && !this.#fixed?.players && !this.#resumed && !this.#settled && this.#role === "join" && M.coordinatorId === FROM && DynamicRoom.validId(M.sessionId)) {
         if (this.#coordinatorId && (this.#coordinatorId !== FROM || this.#sessionId !== M.sessionId)) {
           return;
         }
@@ -13765,10 +14076,11 @@
           this.#close("dynamic room maxPlayers mismatch");
           return;
         }
-        if (M.accepting === false && !known.includes(this.#self)) {
+        if (M.accepting === false && (!known.includes(this.#self) || this.#fixedMode)) {
           this.#close("dynamic room is full");
           return;
         }
+        this.#fixed?.setHost(FROM);
         this.#coordinatorId = FROM;
         this.#sessionId = M.sessionId;
         this.#players = known;
@@ -13786,19 +14098,35 @@
       if (!this.#sessionId || M.sessionId !== this.#sessionId || M.coordinatorId !== this.#coordinatorId && !BRANCH_RECONNECT) {
         return;
       }
-      if (M.op === "resume-request" && this.#players.includes(FROM) && M.resumeSession === this.#sessionId && DynamicRoom.validId(M.incarnation)) {
+      if (this.#fixed && typeof M.op === "string" && M.op.startsWith("fixed-")) {
+        if (this.#resumed || M.incarnation !== this.#incarnations.get(FROM) || M.epoch !== 0 && M.epoch !== 1) {
+          return;
+        }
+        let next;
+        try {
+          next = DynamicRoom.roster(M.players, this.#maxPlayers);
+        } catch {
+          return;
+        }
+        if (next.length !== this.#maxPlayers || next.join("\n") !== M.players.join("\n") || !next.includes(FROM) || !next.includes(this.#self) || !next.includes(this.#fixed.host)) {
+          return;
+        }
+        this.#fixed.receive(FROM, M.op, next, this.#transports);
+        return;
+      }
+      if (M.op === "resume-request" && this.#players.includes(FROM) && M.resumeSession === this.#sessionId && (!this.#fixedMode || this.#fixed.phase === "started") && DynamicRoom.validId(M.incarnation) && (!this.#fixedMode || M.targetIncarnation === this.#incarnation)) {
         this.#approveResume(FROM, M.incarnation);
         return;
       }
-      if (M.op === "resume-reject" && this.#resumed && this.#players.includes(FROM)) {
-        if (!this.#settled) {
+      if (M.op === "resume-reject" && this.#resumed && this.#players.includes(FROM) && (!this.#fixedMode || M.targetIncarnation === this.#incarnation && this.#links.get(FROM)?.resuming && !this.#resumeApproved.has(FROM))) {
+        if (this.#fixedMode || !this.#settled) {
           this.#close("duplicate live resume identity");
         } else if (this.#links.get(FROM)?.resuming) {
           this.#failLink(this.#links.get(FROM), new Error("duplicate live resume identity"));
         }
         return;
       }
-      if (M.op === "resume-accept" && this.#resumed && this.#players.includes(FROM) && DynamicRoom.validId(M.incarnation) && Number.isSafeInteger(M.generation) && M.generation > 0) {
+      if (M.op === "resume-accept" && this.#resumed && this.#players.includes(FROM) && DynamicRoom.validId(M.incarnation) && Number.isSafeInteger(M.generation) && M.generation > 0 && (!this.#fixedMode || M.targetIncarnation === this.#incarnation)) {
         if (this.#resumeApproved.has(FROM)) {
           return;
         }
@@ -13821,6 +14149,9 @@
             targetIncarnation: M.incarnation,
             reason: "duplicate live identity; use resume"
           });
+          return;
+        }
+        if (this.#fixed?.players && !this.#fixed.players.includes(FROM)) {
           return;
         }
         if (!this.#players.includes(FROM) && !this.#candidates.has(FROM)) {
@@ -13864,7 +14195,7 @@
         } catch {
           return;
         }
-        if (!next.includes(this.#self) || !next.includes(this.#coordinatorId)) {
+        if (!next.includes(this.#self) || !next.includes(this.#coordinatorId) || this.#fixed?.players && next.some((id) => !this.#fixed.players.includes(id))) {
           return;
         }
         this.#acceptIncarnations(M.peerIncarnations, next);
@@ -13879,6 +14210,9 @@
         return;
       }
       if (!this.#accepted(FROM) || M.incarnation !== this.#incarnations.get(FROM)) {
+        return;
+      }
+      if (this.#fixedMode && this.#resumed && !this.#settled && !this.#resumeApproved.has(FROM)) {
         return;
       }
       if (M.op === "request" && this.#leader(FROM) && Number.isSafeInteger(M.generation) && M.generation >= 0) {
