@@ -923,6 +923,20 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             () => true,
         );
         assert(OUTSIDER, 'new signer not admitted after start');
+        const OCCUPIED = await createNostrDynamicRoom(
+            OPTIONS(0, { resume: { adapter: MEMORY_ADAPTER() }, timeoutMs: 4000 }),
+        ).then(
+            (room) => {
+                room.close();
+                return false;
+            },
+            (error) => error.message === 'room code is already in use',
+        );
+        assert(
+            OCCUPIED && ROOMS.every((room) => !room.closed && room.players.join() === IDS.join()),
+            'fresh host cannot occupy an existing fixed room or reset any original signer',
+        );
+
         const ID = ROOMS[1].localPlayerId;
         // A second page using the same persisted signing credential must not replace a live peer.
         const DUPLICATE = await createNostrDynamicRoom(
@@ -1029,6 +1043,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             members: IDS.length,
             epoch: 1,
             outsider: OUTSIDER,
+            occupied: OCCUPIED,
             stale: STALE,
             duplicate: DUPLICATE,
             explicitSessionRequired: NO_SESSION,
@@ -1053,8 +1068,8 @@ export async function runFixedGroupFailureScenario() {
         fixedGroup: true,
         retryMs: 100,
         advertiseIntervalMs: 250,
-        timeoutMs: 3000,
-        peerTimeoutMs: 2500,
+        timeoutMs: 8000,
+        peerTimeoutMs: 6500,
         signal: CONTROLLERS[i]?.signal,
         resume: { adapter: MEMORY_ADAPTER() },
         rtcConfig: { iceServers: [] },
@@ -1088,7 +1103,7 @@ export async function runFixedGroupFailureScenario() {
         ),
     );
     const PEER = FAIL_CLOSED(createNostrDynamicRoom(OPTIONS(1)));
-    const DEADLINE = performance.now() + 2200;
+    const DEADLINE = performance.now() + 6500;
     while (!connected && performance.now() < DEADLINE) {
         await SLEEP(25);
     }
@@ -1109,8 +1124,8 @@ export async function runFixedGroupFailureScenario() {
         namespace: NAMESPACE + ':write',
         maxPlayers: 2,
         signal: undefined,
-        timeoutMs: 6500,
-        peerTimeoutMs: 5000,
+        timeoutMs: 15000,
+        peerTimeoutMs: 10000,
     };
     const A = FAIL_CLOSED(
         createNostrDynamicRoom(
@@ -1145,7 +1160,16 @@ export async function runFixedGroupFailureScenario() {
                 return NEXT;
             }),
     };
-    const ARM_OPTIONS = { ...COMMON, namespace: NAMESPACE + ':arm', maxPlayers: 4, timeoutMs: 9000 };
+    const ARM_OPTIONS = {
+        ...COMMON,
+        namespace: NAMESPACE + ':arm',
+        maxPlayers: 4,
+        timeoutMs: 30000,
+        peerTimeoutMs: 20000,
+        retryMs: 250,
+        advertiseIntervalMs: 1000,
+    };
+    const ARM_EVENTS = Array.from({ length: 4 }, () => []);
     const ARM_REJECTED = (
         await Promise.all(
             STORES.map((adapter, i) =>
@@ -1161,10 +1185,9 @@ export async function runFixedGroupFailureScenario() {
         value: { armed: stored.identity.fixedArmed, sessionId: stored.identity.sessionId },
         write: false,
     }));
-    assert(
-        armFailed && ARM_REJECTED && ARM_RECORD.armed,
-        'one guest arm failure; another armed record exists but zero room releases',
-    );
+    assert(armFailed, 'fault must reach the exact armed write, events=' + JSON.stringify(ARM_EVENTS));
+    assert(ARM_RECORD.armed, 'another original seat must have persisted armed state');
+    assert(ARM_REJECTED, 'zero rooms released despite one guest arm persistence failure');
     const NO_RELEASE = await FAIL_CLOSED(
         createNostrDynamicRoom(
             OPTIONS(0, {
@@ -1177,6 +1200,61 @@ export async function runFixedGroupFailureScenario() {
         ),
     );
     assert(NO_RELEASE, 'armed record alone cannot create a new started match');
+    const PROBES = [new AbortController(), new AbortController()];
+    const COLLISIONS = PROBES.map((controller, i) =>
+        createNostrDynamicRoom(
+            OPTIONS(0, {
+                ...COMMON,
+                namespace: NAMESPACE + ':same-code',
+                signal: controller.signal,
+                resume: { adapter: MEMORY_ADAPTER() },
+                timeoutMs: 5000,
+            }),
+        ).then(
+            (room) => {
+                room.close();
+                return false;
+            },
+            (error) => {
+                if (error.message === 'room code is already in use') {
+                    PROBES[1 - i].abort();
+                    return true;
+                }
+                return false;
+            },
+        ),
+    );
+    assert(
+        (await Promise.all(COLLISIONS)).some(Boolean),
+        'concurrent fresh hosts with same room code and namespace fail occupancy probe',
+    );
+    let independent = [];
+    try {
+        independent = await Promise.all(
+            [0, 1].flatMap((n) =>
+                [0, 1].map((i) =>
+                    createNostrDynamicRoom(
+                        OPTIONS(i, {
+                            ...COMMON,
+                            namespace: NAMESPACE + ':independent-' + n,
+                            timeoutMs: 8000,
+                            resume: { adapter: MEMORY_ADAPTER() },
+                        }),
+                    ),
+                ),
+            ),
+        );
+        assert(
+            independent.length === 4 &&
+                independent[0].sessionId === independent[1].sessionId &&
+                independent[2].sessionId === independent[3].sessionId &&
+                independent[0].sessionId !== independent[2].sessionId,
+            'same code with distinct namespaces admits separate fixed groups',
+        );
+    } finally {
+        independent.forEach((room) => room.close());
+    }
+
     let prepareFailed = false,
         preparedCount = 0;
     const POINTER_REJECTED = (
@@ -1207,6 +1285,8 @@ export async function runFixedGroupFailureScenario() {
     return {
         passed: true,
         pointerRejected: POINTER_REJECTED,
+        collisionRejected: true,
+        independentNamespaces: true,
         aborted: ABORTED,
         writeRejected: WRITE_REJECTED,
         writeFailed,

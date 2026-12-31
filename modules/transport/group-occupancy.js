@@ -1,0 +1,1 @@
+export const GROUP_ROOM_OCCUPANCY_PROBE_MS = 1200;

@@ -1,3 +1,4 @@
+import { GROUP_ROOM_OCCUPANCY_PROBE_MS } from './group-occupancy.js';
 import { PROTOCOL_VERSION, encoder } from '../_rollback-shared/protocol.js';
 import { compareIds, integer, nowMs } from '../deterministic/utilities.js';
 import { createNostrSignaler } from './nostr.js';
@@ -305,7 +306,7 @@ class GroupHandshake {
                     this.#phase = 'collecting';
                     this.#advertise();
                 }
-            }, 1200);
+            }, GROUP_ROOM_OCCUPANCY_PROBE_MS);
         } else {
             this.#send('*', 'discover');
         }

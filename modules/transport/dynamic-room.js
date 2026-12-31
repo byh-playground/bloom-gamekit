@@ -4,6 +4,7 @@ import { createNostrSignaler } from './nostr.js';
 import { createWebRTCPeer } from './webrtc.js';
 import { createRoomResumeIdentity, roomResumeNamespace } from './room-resume-identity.js';
 import { FixedGroupBarrier } from './fixed-group-barrier.js';
+import { GROUP_ROOM_OCCUPANCY_PROBE_MS } from './group-occupancy.js';
 
 class DynamicRoom {
     static validId(value) {
@@ -83,6 +84,7 @@ export async function createNostrDynamicRoom(...args) {
 class NostrDynamicRoom {
     #fixed;
     #fixedMode;
+    #fixedProbeUntil;
     #persistedResume;
     #role;
     #room;
@@ -161,6 +163,7 @@ class NostrDynamicRoom {
     } = {}) {
         const OWNER = this;
         this.#fixedMode = fixedGroup;
+        this.#fixedProbeUntil = 0;
         this.#persistedResume = Promise.resolve(false);
         if (typeof fixedGroup !== 'boolean' || (fixedGroup && (!resume || maxPlayers < 2))) {
             throw new TypeError('fixed group requires 2-5 players and resume storage');
@@ -349,6 +352,9 @@ class NostrDynamicRoom {
         this.#settled = false;
         this.#backlogBytes = 0;
 
+        if (this.#fixedMode && !this.#resumed && this.#role === 'host') {
+            this.#fixedProbeUntil = nowMs() + GROUP_ROOM_OCCUPANCY_PROBE_MS;
+        }
         if (this.#fixedMode) {
             this.#fixed = new FixedGroupBarrier({
                 count: this.#maxPlayers,
@@ -540,7 +546,7 @@ class NostrDynamicRoom {
                     this.#forgetBacklog(KEY);
                 }
             }
-            if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement) {
+            if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement && NOW >= this.#fixedProbeUntil) {
                 nextAdvertisement = NOW + advertiseIntervalMs;
                 this.#advertise();
             }
@@ -606,7 +612,7 @@ class NostrDynamicRoom {
         if (!this.#disposed) {
             this.#saveResume();
             if (this.#fixed && !this.#resumed && this.#role === 'host') {
-                this.#advertise();
+                this.#send('*', 'discover');
             } else if (!this.#establishing) {
                 this.#advertise();
                 this.#finish();
@@ -1215,8 +1221,11 @@ class NostrDynamicRoom {
     #advertise(to = '*') {
         if (
             this.#coordinatorId !== this.#self ||
+            nowMs() < this.#fixedProbeUntil ||
             (this.#resumed && !this.#settled) ||
-            (this.#fixed?.players && this.#fixed.phase !== 'started')
+            (this.#fixed?.players &&
+                this.#fixed.phase !== 'started' &&
+                (to === '*' || this.#fixed.players.includes(to)))
         ) {
             return;
         }
@@ -1438,6 +1447,23 @@ class NostrDynamicRoom {
             const DONOR = this.#coordinatorId === this.#self ? FROM : this.#coordinatorId;
             if (this.#incarnations.has(DONOR)) {
                 this.#ensurePeer(DONOR).catch(() => {});
+            }
+            return;
+        }
+        if (
+            this.#fixedMode &&
+            !this.#resumed &&
+            this.#role === 'host' &&
+            M.op === 'hello' &&
+            FROM !== this.#self &&
+            M.coordinatorId === FROM &&
+            DynamicRoom.validId(M.sessionId) &&
+            M.sessionId !== this.#sessionId
+        ) {
+            if (this.#fixed.phase === 'forming') {
+                this.#close('room code is already in use');
+            } else {
+                this.#advertise(FROM);
             }
             return;
         }
