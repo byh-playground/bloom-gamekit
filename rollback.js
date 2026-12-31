@@ -186,7 +186,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.87.4";
+var VERSION = "0.87.5";
 
 // modules/_rollback-shared/protocol.js
 var RollbackSharedProtocol = class _RollbackSharedProtocol {
@@ -4534,7 +4534,8 @@ var Availability = class {
     const MAJORITY = majority;
     let donor = MAJORITY?.sort(COMPARE_IDS)[0];
     const LATEST_TICK = Math.max(...votes.map(([, v]) => v.tick));
-    const ANCHOR = votes.find(([id, v]) => id === this.anchorId && (!ALL_RESUMED || v.tick === LATEST_TICK))?.[0];
+    const SHARED_ANCHOR = votes[0][1].anchorId;
+    const ANCHOR = votes.every(([, v]) => v.anchorId === SHARED_ANCHOR) ? votes.find(([id, v]) => id === SHARED_ANCHOR && (!ALL_RESUMED || v.tick === LATEST_TICK))?.[0] : void 0;
     if (!donor) {
       donor = ANCHOR ?? votes.sort((a, b) => b[1].tick - a[1].tick || COMPARE_IDS(a[0], b[0]))[0][0];
     }
@@ -4644,7 +4645,7 @@ var Availability = class {
     }
     if (OP === "vote") {
       const V = m.vote;
-      if (!AvailabilityRules.branchValid(V?.branch) || !Number.isSafeInteger(V.tick) || V.tick < 0 || !Number.isInteger(V.hash) || V.hash < 0 || V.hash > 4294967295 || !Number.isInteger(V.epoch) || V.epoch < 0 || V.epoch > 65534 || typeof V.eligible !== "boolean" || typeof V.pumping !== "boolean" || typeof V.recovering !== "boolean" || typeof V.retainedBoundary !== "boolean" || V.eligible && !V.pumping || !Array.isArray(V.activePlayers) || V.activePlayers.some((id) => !S.players.includes(id)) || !S.players.includes(V.coordinatorId)) {
+      if (!AvailabilityRules.branchValid(V?.branch) || !Number.isSafeInteger(V.tick) || V.tick < 0 || !Number.isInteger(V.hash) || V.hash < 0 || V.hash > 4294967295 || !Number.isInteger(V.epoch) || V.epoch < 0 || V.epoch > 65534 || typeof V.eligible !== "boolean" || typeof V.pumping !== "boolean" || typeof V.recovering !== "boolean" || typeof V.retainedBoundary !== "boolean" || V.eligible && !V.pumping || !Array.isArray(V.activePlayers) || V.activePlayers.some((id) => !S.players.includes(id)) || !S.players.includes(V.coordinatorId) || !S.players.includes(V.anchorId)) {
         throw new Error("invalid availability vote");
       }
       ROUND.votes.set(from, V);
