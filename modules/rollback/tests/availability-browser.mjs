@@ -21,6 +21,9 @@ let target = Infinity;
 let corruptTick = -1;
 let pauseOnProbe = false;
 let probePaused = false;
+let receivedProbes = 0;
+let receivedProbeAt = Infinity;
+let lastProbeParticipants = [];
 let pulseIntervalMs = 0;
 let latency = null;
 function stepWorld(world, inputs) {
@@ -169,6 +172,9 @@ window.setup = async (
     };
     ROOM.localPlayerId = id;
     ROOM.players = players;
+    ROOM.resumed = options.resumed === true;
+    ROOM.epoch = options.epoch ?? 0;
+    ROOM.coordinatorId = options.coordinatorId ?? 'A';
     session = createRoomSession({
         mode: 'online',
         room: ROOM,
@@ -293,6 +299,10 @@ window.setup = async (
         hidden: document.hidden,
         renderedFrames,
         probePaused,
+        receivedProbes,
+        probeProcessed: session._availability?.lastPoll >= receivedProbeAt,
+        probeRound: session._availability?.round?.id ?? null,
+        lastProbeParticipants: [...lastProbeParticipants],
         stepMs: session.metrics.simulationStepMs,
     });
     window.diagnostics = () => {
@@ -387,16 +397,22 @@ function attach(peerId, channel, pc) {
         const DATA = new Uint8Array(event.data),
             VIEW = new DataView(DATA.buffer);
         if (
-            pauseOnProbe &&
             DATA.length >= 24 &&
             VIEW.getUint32(0, true) === 0x31524d44 &&
             VIEW.getUint32(16, true) === 0 &&
-            VIEW.getUint32(12, true) === DATA.length - 24 &&
-            CODEC.decode(DATA.subarray(24)).op === 'availability-probe'
+            VIEW.getUint32(12, true) === DATA.length - 24
         ) {
-            pauseOnProbe = false;
-            probePaused = true;
-            scheduler.stop();
+            const MESSAGE = CODEC.decode(DATA.subarray(24));
+            if (MESSAGE.op === 'availability-probe') {
+                receivedProbes++;
+                receivedProbeAt = performance.now();
+                lastProbeParticipants = MESSAGE.participants;
+                if (pauseOnProbe) {
+                    pauseOnProbe = false;
+                    probePaused = true;
+                    scheduler.stop();
+                }
+            }
         }
         if (!LINKS.get(peerId).blocked) {
             for (const FN of LISTENERS) {

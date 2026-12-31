@@ -156,12 +156,40 @@ export class Availability {
             S.players.filter(
                 (id) =>
                     id === S.localPlayerId ||
-                    (this.peers.has(id) && now - this.peers.get(id).at < this.config.silenceMs),
+                    (S._availabilityLinkReady(id) &&
+                        this.peers.has(id) &&
+                        now - this.peers.get(id).at < this.config.silenceMs),
             ),
         );
     }
+    meshReady(ids) {
+        return ids.every((id) => this.session._availabilityLinkReady(id));
+    }
+    invalidatePeer(id) {
+        this.peers.delete(id);
+        if (this.round?.participants.includes(id)) {
+            // Do not reenter membership adapter callbacks during transport replacement.
+            this.round.invalidated = true;
+        }
+    }
+    roundReady(round) {
+        return !round.invalidated && this.meshReady(round.participants);
+    }
+    retryRound(now, reason) {
+        this.cancel();
+        this.retryAt = now + this.config.retryMs;
+        this.requested = reason === 'round-timeout' ? reason : 'liveness';
+        this.session._event('availability-retry', { reason });
+    }
     send(ids, op, detail) {
+        if (!this.meshReady(ids) || (op !== 'activity' && this.round?.invalidated)) {
+            if (op !== 'activity' && this.round) {
+                this.retryRound(this.session.clock(), 'transport-unready');
+            }
+            return false;
+        }
         this.session._broadcast(ids, 'availability-' + op, detail);
+        return true;
     }
     poll(now) {
         const S = this.session;
@@ -186,10 +214,15 @@ export class Availability {
         ) {
             return;
         }
+        for (const ID of this.peers.keys()) {
+            if (!S._availabilityLinkReady(ID)) {
+                this.invalidatePeer(ID);
+            }
+        }
         if (now - this.lastHeartbeat >= this.config.heartbeatMs) {
             this.lastHeartbeat = now;
             this.send(
-                S.players.filter((id) => id !== S.localPlayerId && S._links.has(id)),
+                S.players.filter((id) => id !== S.localPlayerId && S._availabilityLinkReady(id)),
                 'activity',
                 this.summary(now),
             );
@@ -218,11 +251,12 @@ export class Availability {
         }
         const ROUND = this.round;
         if (ROUND) {
+            if (!this.roundReady(ROUND)) {
+                this.retryRound(now, 'transport-unready');
+                return;
+            }
             if (now - ROUND.started >= this.config.roundTimeoutMs) {
-                this.cancel();
-                this.retryAt = now + this.config.retryMs;
-                this.requested = 'round-timeout';
-                S._event('availability-retry');
+                this.retryRound(now, 'round-timeout');
                 return;
             }
             this.drain(now);
@@ -237,6 +271,9 @@ export class Availability {
                     S._applyMembership(S._transition);
                 }
             }
+            if (this.round !== ROUND) {
+                return;
+            }
             if (ROUND.leader === S.localPlayerId && ROUND.votes.size === ROUND.participants.length && !ROUND.decision) {
                 const CHOICE = this.choose(ROUND);
                 ROUND.decision = {
@@ -244,10 +281,14 @@ export class Availability {
                     branch: ROUND.id,
                     epoch: Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1,
                 };
-                this.send(ROUND.participants, 'decision', {
-                    round: ROUND.id,
-                    decision: ROUND.decision,
-                });
+                if (
+                    !this.send(ROUND.participants, 'decision', {
+                        round: ROUND.id,
+                        decision: ROUND.decision,
+                    })
+                ) {
+                    return;
+                }
             }
             if (
                 ROUND.leader === S.localPlayerId &&
@@ -322,14 +363,17 @@ export class Availability {
         }
         if (reason && LEADERS[0] === S.localPlayerId) {
             const VOTERS = ALL_RESUMED ? LIVE : PARTICIPANTS;
-            this.requested = null;
-            this.send(VOTERS, 'probe', {
-                round: AvailabilityRules.nonce(),
-                participants: VOTERS,
-                leader: S.localPlayerId,
-                reason,
-                transferTo,
-            });
+            if (
+                this.send(VOTERS, 'probe', {
+                    round: AvailabilityRules.nonce(),
+                    participants: VOTERS,
+                    leader: S.localPlayerId,
+                    reason,
+                    transferTo,
+                })
+            ) {
+                this.requested = null;
+            }
         }
     }
     choose(round) {
@@ -406,7 +450,7 @@ export class Availability {
     handle(from, m, now) {
         const S = this.session,
             OP = m.op.slice('availability-'.length);
-        if (!S.players.includes(from)) {
+        if (!S.players.includes(from) || !S._availabilityLinkReady(from)) {
             return;
         }
         if (OP === 'activity') {
@@ -440,6 +484,7 @@ export class Availability {
                 !Array.isArray(m.participants) ||
                 !equalIds(AvailabilityRules.sorted([...new Set(m.participants)]), m.participants) ||
                 !m.participants.includes(S.localPlayerId) ||
+                !m.participants.includes(from) ||
                 m.participants.some((id) => !S.players.includes(id))
             ) {
                 return;
@@ -448,6 +493,11 @@ export class Availability {
                 return;
             }
             if (this.round?.id === m.round || (this.round && compareIds(this.round.leader, from) <= 0)) {
+                return;
+            }
+            if (!this.meshReady(m.participants)) {
+                // A returning peer may authenticate its first edge before the
+                // remaining mesh exists. Preserve any current healthy round.
                 return;
             }
             this.cancel();
@@ -492,10 +542,14 @@ export class Availability {
                     frames: [],
                 };
             }
-            this.send(ROUND.participants, 'vote', {
-                round: ROUND.id,
-                vote: VOTE,
-            });
+            if (
+                !this.send(ROUND.participants, 'vote', {
+                    round: ROUND.id,
+                    vote: VOTE,
+                })
+            ) {
+                return;
+            }
             S._event('availability-preparing', {
                 reason: ROUND.reason,
                 deadlineMs: now + this.config.roundTimeoutMs,
@@ -504,6 +558,10 @@ export class Availability {
         }
         const ROUND = this.round;
         if (!ROUND || m.round !== ROUND.id || !ROUND.participants.includes(from)) {
+            return;
+        }
+        if (!this.roundReady(ROUND)) {
+            this.retryRound(now, 'transport-unready');
             return;
         }
         if (OP === 'vote') {
@@ -549,12 +607,16 @@ export class Availability {
             }
             ROUND.decision = D;
             if (S.localPlayerId === D.donor) {
-                this.send(ROUND.participants, 'checkpoint', {
-                    round: ROUND.id,
-                    bootstrap: ROUND.bootstrap,
-                    baseTick: ROUND.sourceBaseTick,
-                    sourceEpoch: ROUND.sourceEpoch,
-                });
+                if (
+                    !this.send(ROUND.participants, 'checkpoint', {
+                        round: ROUND.id,
+                        bootstrap: ROUND.bootstrap,
+                        baseTick: ROUND.sourceBaseTick,
+                        sourceEpoch: ROUND.sourceEpoch,
+                    })
+                ) {
+                    return;
+                }
             }
             S._event('branch-selected', {
                 ...D,
@@ -666,10 +728,13 @@ export class Availability {
         }
     }
     installed(hash) {
-        this.send(this.round.participants, 'staged', {
-            round: this.round.id,
-            hash,
-        });
+        const ROUND = this.round;
+        if (ROUND) {
+            this.send(ROUND.participants, 'staged', {
+                round: ROUND.id,
+                hash,
+            });
+        }
     }
     drain(now) {
         const R = this.round;

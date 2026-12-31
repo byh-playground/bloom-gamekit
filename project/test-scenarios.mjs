@@ -141,7 +141,10 @@ const SUITES = {
         'modules/transport/scripts/room-browser.mjs',
     ],
     room: ['modules/rollback/scripts/room-modes-browser.mjs', 'modules/rollback/scripts/availability-browser.mjs'],
-    availability: ['modules/rollback/scripts/availability-browser.mjs'],
+    availability: [
+        'modules/rollback/tests/availability-mesh.e2e.mjs',
+        'modules/rollback/scripts/availability-browser.mjs',
+    ],
     demo: ['modules/rollback/scripts/demo-check.mjs'],
     live: ['modules/rollback/scripts/live-room-check.mjs'],
 };

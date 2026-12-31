@@ -392,3 +392,11 @@ ACK가 없는 예약은 기존 heartbeat로 재전송합니다. unchanged 입력
 RTT의 비대칭 경로와 급격한 지터를 완벽히 예측할 수는 없습니다. 미래 T 대기는 의도한 안전 여유이고, 늦은 수신의 rollback 비용 및 적용 후 렌더 대기와 별도로 측정합니다. [실측과 한계](../simloop/docs/remote-input-application.md)를 참고하세요.
 
 protocol 1/2와 3의 혼용은 거절합니다. 함께 플레이할 클라이언트는 같은 검증된 dist SHA를 고정하세요. 기본 TPS·지연·prediction window, snapshot codec과 저장/replay 포맷은 유지합니다.
+
+### Availability 복구 라운드와 부분 메시 연결
+
+`RoomTransport.transports`에는 실제 현재 연결의 capability를 넣습니다. 연결이 끊긴 경우 기존 capability를 제거한 뒤 `peer-disconnected`, 재접속은 새 capability와 `peer-connected`를 전달합니다. 연결 상태를 제공하는 전송은 `state === 'open'`일 때, 상태를 제공하지 않는 기존 전송은 현재 capability가 연결 표에 일치할 때만 준비 상태로 간주합니다.
+
+복구 라운드의 참가자 전체에 대한 로컬 메시 연결이 준비되지 않으면 제안·투표를 보류합니다. 진행 중인 라운드에 속한 연결이 끊어지거나 교체되면 아직 확정되지 않은 설치 작업과 이전 연결의 활성 관측을 폐기하고 기존 재시도 간격을 적용합니다. 확정된 epoch, 참가자 명부·정족수와 체크포인트 검증 규칙은 바뀌지 않습니다. 늦게 온 이전 세대 패킷은 새 연결의 활동으로 취급하지 않습니다.
+
+검증: `node modules/rollback/tests/availability-mesh.e2e.mjs`와 `node modules/rollback/scripts/availability-browser.mjs --partial-mesh-only`. 후자는 실제 Chromium RTC 3개 페이지 중 하나를 종료·새로 열어 첫 연결에만 probe가 도착한 경우를 재현하고 나머지 연결이 연결된 뒤 공통 확정 스냅샷을 검사합니다. 실제 기기 WAN/NAT 조건은 별도 검수 대상입니다.

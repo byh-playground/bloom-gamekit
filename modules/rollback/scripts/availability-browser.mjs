@@ -74,15 +74,7 @@ class AvailabilityBrowser {
         }
         for (let a = 0; a < count; a++) {
             for (let b = a + 1; b < count; b++) {
-                const OFFER = await PAGES[a].evaluate((id) => window.offer(id), PLAYERS[b]);
-                const ANSWER = await PAGES[b].evaluate(({ id, offer }) => window.answer(id, offer), {
-                    id: PLAYERS[a],
-                    offer: OFFER,
-                });
-                await PAGES[a].evaluate(({ id, answer }) => window.accept(id, answer), {
-                    id: PLAYERS[b],
-                    answer: ANSWER,
-                });
+                await AvailabilityBrowser.connectPair(PAGES, PLAYERS, a, b);
             }
         }
         await Promise.all(PAGES.map((p) => p.evaluate(() => window.startPump())));
@@ -129,6 +121,74 @@ class AvailabilityBrowser {
         });
         if (resume) {
             await Promise.all(pages.map((p) => p.evaluate(() => window.setTarget(Infinity))));
+        }
+    }
+
+    static async connectPair(pages, players, a, b) {
+        const OFFER = await pages[a].evaluate((id) => window.offer(id), players[b]);
+        const ANSWER = await pages[b].evaluate(({ id, offer }) => window.answer(id, offer), {
+            id: players[a],
+            offer: OFFER,
+        });
+        await pages[a].evaluate(({ id, answer }) => window.accept(id, answer), {
+            id: players[b],
+            answer: ANSWER,
+        });
+    }
+
+    static async partialMeshReload() {
+        const GAME = await AvailabilityBrowser.room(3);
+        try {
+            const SAVED = await GAME.pages[2].evaluate(() => window.snapshot());
+            await GAME.pages[2].evaluate(() => window.stop());
+            await GAME.pages[2].close();
+            const SURVIVORS = GAME.pages.slice(0, 2);
+            const CUT = await AvailabilityBrowser.until(
+                SURVIVORS,
+                (states) => states.every((state) => state.activePlayers.length === 2 && state.tick > SAVED.tick + 4),
+                'survivors progress after peer reload',
+            );
+            const RETURNED = await GAME.context.newPage();
+            RETURNED.on('pageerror', (e) => ERRORS.push(e.message));
+            await RETURNED.goto(
+                `http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/availability-browser.html`,
+            );
+            await RETURNED.waitForFunction(() => typeof window.setup === 'function');
+            await RETURNED.evaluate(
+                ({ players, mode, epoch, coordinatorId }) =>
+                    window.setup('C', players, true, false, false, mode, { resumed: true, epoch, coordinatorId }),
+                {
+                    players: GAME.players,
+                    mode: SIMULATION_MODE,
+                    epoch: SAVED.epoch,
+                    coordinatorId: SAVED.coordinatorId,
+                },
+            );
+            GAME.pages[2] = RETURNED;
+            await AvailabilityBrowser.connectPair(GAME.pages, GAME.players, 0, 2);
+            await RETURNED.evaluate(() => window.startPump());
+            // Only the host edge is attached; actual availability probe naming B and C arrives.
+            const PARTIAL = await AvailabilityBrowser.until(
+                [RETURNED],
+                ([state]) =>
+                    state.receivedProbes > 0 && state.probeProcessed && state.lastProbeParticipants.includes('B'),
+                'probe arrived while returning peer lacks one RTC edge',
+            );
+            assert.equal(PARTIAL[0].status, 'resynchronizing', 'returning peer remains frozen');
+            assert.equal(PARTIAL[0].probeRound, null, 'no checkpoint/vote on partial mesh');
+            assert.equal(PARTIAL[0].tick, 0, 'unrestored peer cannot simulate');
+            await AvailabilityBrowser.connectPair(GAME.pages, GAME.players, 1, 2);
+            await AvailabilityBrowser.checkpoint(GAME.pages, 'reloaded peer with late full mesh');
+            assert.ok(RESULTS.at(-1).tick >= CUT[0].confirmedTick, 'resume restores surviving progress');
+            assert.deepEqual(ERRORS, []);
+            return {
+                passed: true,
+                partialProbeCount: PARTIAL[0].receivedProbes,
+                survivorTick: CUT[0].tick,
+                checkpoint: RESULTS.at(-1),
+            };
+        } finally {
+            await AvailabilityBrowser.closeRoom(GAME);
         }
     }
 
@@ -186,7 +246,9 @@ try {
                 }
               : {}),
     });
-    if (process.env.INPUT_LATENCY) {
+    if (process.argv.includes('--partial-mesh-only')) {
+        console.log(JSON.stringify(await AvailabilityBrowser.partialMeshReload(), null, 2));
+    } else if (process.env.INPUT_LATENCY) {
         const SAMPLES = [];
         const CONFIGURATIONS = process.env.INPUT_POLICY_EXPERIMENT
             ? [

@@ -82,6 +82,16 @@ jobs:
                       timeout 180s node modules/transport/scripts/dynamic-room-browser.mjs --fixed-only
                       timeout 45s node modules/transport/tests/group-departure.browser.mjs
                   fi
+            - name: Verify availability with delayed mesh edges when changed
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/rollback/availability.js modules/rollback/room-session.js modules/rollback/tests/availability-mesh.e2e.mjs modules/rollback/tests/availability-browser.mjs modules/rollback/scripts/availability-browser.mjs; then
+                      node modules/rollback/tests/availability-mesh.e2e.mjs
+                      export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)"
+                      timeout 90s node modules/rollback/scripts/availability-browser.mjs --partial-mesh-only
+                      ROOM_SIMULATION_MODE=rollback timeout 90s node modules/rollback/scripts/availability-browser.mjs --partial-mesh-only
+                  fi
             - name: Verify scenario mount lifecycle when changed
               shell: bash
               run: |
