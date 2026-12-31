@@ -186,7 +186,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.87.2";
+var VERSION = "0.87.3";
 
 // modules/_rollback-shared/protocol.js
 var RollbackSharedProtocol = class _RollbackSharedProtocol {
@@ -4319,12 +4319,37 @@ var Availability = class {
     const S = this.session;
     return AvailabilityRules.sorted(
       S.players.filter(
-        (id) => id === S.localPlayerId || this.peers.has(id) && now - this.peers.get(id).at < this.config.silenceMs
+        (id) => id === S.localPlayerId || S._availabilityLinkReady(id) && this.peers.has(id) && now - this.peers.get(id).at < this.config.silenceMs
       )
     );
   }
+  meshReady(ids) {
+    return ids.every((id) => this.session._availabilityLinkReady(id));
+  }
+  invalidatePeer(id) {
+    this.peers.delete(id);
+    if (this.round?.participants.includes(id)) {
+      this.round.invalidated = true;
+    }
+  }
+  roundReady(round) {
+    return !round.invalidated && this.meshReady(round.participants);
+  }
+  retryRound(now, reason) {
+    this.cancel();
+    this.retryAt = now + this.config.retryMs;
+    this.requested = reason === "round-timeout" ? reason : "liveness";
+    this.session._event("availability-retry", { reason });
+  }
   send(ids, op, detail) {
+    if (!this.meshReady(ids) || op !== "activity" && this.round?.invalidated) {
+      if (op !== "activity" && this.round) {
+        this.retryRound(this.session.clock(), "transport-unready");
+      }
+      return false;
+    }
     this.session._broadcast(ids, "availability-" + op, detail);
+    return true;
   }
   poll(now) {
     const S = this.session;
@@ -4346,10 +4371,15 @@ var Availability = class {
     if (!S._core && !S._suspendedBootstrap && !S.room?.resumed || S._transition && !S._transition.availability) {
       return;
     }
+    for (const ID of this.peers.keys()) {
+      if (!S._availabilityLinkReady(ID)) {
+        this.invalidatePeer(ID);
+      }
+    }
     if (now - this.lastHeartbeat >= this.config.heartbeatMs) {
       this.lastHeartbeat = now;
       this.send(
-        S.players.filter((id) => id !== S.localPlayerId && S._links.has(id)),
+        S.players.filter((id) => id !== S.localPlayerId && S._availabilityLinkReady(id)),
         "activity",
         this.summary(now)
       );
@@ -4371,11 +4401,12 @@ var Availability = class {
     }
     const ROUND = this.round;
     if (ROUND) {
+      if (!this.roundReady(ROUND)) {
+        this.retryRound(now, "transport-unready");
+        return;
+      }
       if (now - ROUND.started >= this.config.roundTimeoutMs) {
-        this.cancel();
-        this.retryAt = now + this.config.retryMs;
-        this.requested = "round-timeout";
-        S._event("availability-retry");
+        this.retryRound(now, "round-timeout");
         return;
       }
       this.drain(now);
@@ -4390,6 +4421,9 @@ var Availability = class {
           S._applyMembership(S._transition);
         }
       }
+      if (this.round !== ROUND) {
+        return;
+      }
       if (ROUND.leader === S.localPlayerId && ROUND.votes.size === ROUND.participants.length && !ROUND.decision) {
         const CHOICE = this.choose(ROUND);
         ROUND.decision = {
@@ -4397,10 +4431,12 @@ var Availability = class {
           branch: ROUND.id,
           epoch: Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1
         };
-        this.send(ROUND.participants, "decision", {
+        if (!this.send(ROUND.participants, "decision", {
           round: ROUND.id,
           decision: ROUND.decision
-        });
+        })) {
+          return;
+        }
       }
       if (ROUND.leader === S.localPlayerId && ROUND.staged.size === ROUND.participants.length && !ROUND.commitSent) {
         if (new Set(ROUND.staged.values()).size !== 1) {
@@ -4445,14 +4481,15 @@ var Availability = class {
     }
     if (reason && LEADERS[0] === S.localPlayerId) {
       const VOTERS = ALL_RESUMED ? LIVE : PARTICIPANTS;
-      this.requested = null;
-      this.send(VOTERS, "probe", {
+      if (this.send(VOTERS, "probe", {
         round: AvailabilityRules.nonce(),
         participants: VOTERS,
         leader: S.localPlayerId,
         reason,
         transferTo
-      });
+      })) {
+        this.requested = null;
+      }
     }
   }
   choose(round) {
@@ -4511,7 +4548,7 @@ var Availability = class {
   }
   handle(from, m, now) {
     const S = this.session, OP = m.op.slice("availability-".length);
-    if (!S.players.includes(from)) {
+    if (!S.players.includes(from) || !S._availabilityLinkReady(from)) {
       return;
     }
     if (OP === "activity") {
@@ -4528,13 +4565,16 @@ var Availability = class {
       return;
     }
     if (OP === "probe") {
-      if (!AvailabilityRules.branchValid(m.round) || m.leader !== from || !Array.isArray(m.participants) || !EQUAL_IDS(AvailabilityRules.sorted([...new Set(m.participants)]), m.participants) || !m.participants.includes(S.localPlayerId) || m.participants.some((id) => !S.players.includes(id))) {
+      if (!AvailabilityRules.branchValid(m.round) || m.leader !== from || !Array.isArray(m.participants) || !EQUAL_IDS(AvailabilityRules.sorted([...new Set(m.participants)]), m.participants) || !m.participants.includes(S.localPlayerId) || !m.participants.includes(from) || m.participants.some((id) => !S.players.includes(id))) {
         return;
       }
       if (S._transition && !S._transition.availability) {
         return;
       }
       if (this.round?.id === m.round || this.round && COMPARE_IDS(this.round.leader, from) <= 0) {
+        return;
+      }
+      if (!this.meshReady(m.participants)) {
         return;
       }
       this.cancel();
@@ -4575,10 +4615,12 @@ var Availability = class {
           frames: []
         };
       }
-      this.send(ROUND2.participants, "vote", {
+      if (!this.send(ROUND2.participants, "vote", {
         round: ROUND2.id,
         vote: VOTE
-      });
+      })) {
+        return;
+      }
       S._event("availability-preparing", {
         reason: ROUND2.reason,
         deadlineMs: now + this.config.roundTimeoutMs
@@ -4587,6 +4629,10 @@ var Availability = class {
     }
     const ROUND = this.round;
     if (!ROUND || m.round !== ROUND.id || !ROUND.participants.includes(from)) {
+      return;
+    }
+    if (!this.roundReady(ROUND)) {
+      this.retryRound(now, "transport-unready");
       return;
     }
     if (OP === "vote") {
@@ -4608,12 +4654,14 @@ var Availability = class {
       }
       ROUND.decision = D;
       if (S.localPlayerId === D.donor) {
-        this.send(ROUND.participants, "checkpoint", {
+        if (!this.send(ROUND.participants, "checkpoint", {
           round: ROUND.id,
           bootstrap: ROUND.bootstrap,
           baseTick: ROUND.sourceBaseTick,
           sourceEpoch: ROUND.sourceEpoch
-        });
+        })) {
+          return;
+        }
       }
       S._event("branch-selected", {
         ...D,
@@ -4716,10 +4764,13 @@ var Availability = class {
     }
   }
   installed(hash) {
-    this.send(this.round.participants, "staged", {
-      round: this.round.id,
-      hash
-    });
+    const ROUND = this.round;
+    if (ROUND) {
+      this.send(ROUND.participants, "staged", {
+        round: ROUND.id,
+        hash
+      });
+    }
   }
   drain(now) {
     const R = this.round;
@@ -5528,6 +5579,18 @@ var RoomSession = class {
           this._attach(event.peerId, event.transport);
         }
         if (event.type === "peer-disconnected") {
+          if (this._availability) {
+            const LINK = this._links.get(event.peerId);
+            if (LINK) {
+              LINK.available = false;
+              LINK.queue.length = 0;
+              LINK.queuedBytes = 0;
+              LINK.incoming = null;
+              LINK.branchIncoming = null;
+              LINK.future.length = 0;
+            }
+            this._availability.invalidatePeer(event.peerId);
+          }
           if (!this.players.includes(event.peerId) && !this._transition?.participants.includes(event.peerId)) {
             const LINK = this._links.get(event.peerId);
             LINK?.unsubscribe?.();
@@ -5954,18 +6017,36 @@ var RoomSession = class {
       this._receiveWire(id, link, PACKET);
     }
   }
+  _availabilityLinkReady(id) {
+    if (id === this.localPlayerId) {
+      return true;
+    }
+    const LINK = this._links.get(id);
+    if (!LINK || LINK.available === false || this.room?.transports?.get(id) !== LINK.transport) {
+      return false;
+    }
+    const STATE = LINK.transport.state;
+    return STATE === void 0 || STATE === "open";
+  }
+  _currentAvailabilityMessage(message) {
+    return !this._availability || !message.link || this._links.get(message.from) === message.link && this._availabilityLinkReady(message.from);
+  }
   _attach(id, transport) {
     if (!RoomSessionRules.idValid(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
       return;
     }
     const OLD = this._links.get(id);
-    if (OLD?.transport === transport) {
+    if (OLD?.transport === transport && OLD?.available !== false) {
       return;
+    }
+    if (OLD) {
+      this._availability?.invalidatePeer(id);
     }
     OLD?.unsubscribe?.();
     OLD?.detachCore?.();
     const LINK = {
       transport,
+      available: true,
       queue: [],
       queuedBytes: 0,
       incoming: null,
@@ -5993,6 +6074,9 @@ var RoomSession = class {
     return !!TR && (TR.proposal.reason === "reconnect" || !!TR.stageJob || !!TR.preparedState || TR.applied || !!TR.replay);
   }
   _receiveWire(id, link, raw) {
+    if (this._availability && !this._availabilityLinkReady(id)) {
+      return;
+    }
     try {
       let data = BYTES(raw);
       if (this._availability && data.length >= BRANCH_HEADER && new DataView(data.buffer, data.byteOffset).getUint32(0, true) === BRANCH_MAGIC) {
@@ -6099,7 +6183,8 @@ var RoomSession = class {
         this._incoming.push({
           from: id,
           value: VALUE,
-          size: TOTAL
+          size: TOTAL,
+          ...this._availability ? { link } : {}
         });
         this._incomingBytes += TOTAL;
       }
@@ -6161,7 +6246,10 @@ var RoomSession = class {
     }
   }
   _flush() {
-    for (const LINK of this._links.values()) {
+    for (const [ID, LINK] of this._links) {
+      if (this._availability && !this._availabilityLinkReady(ID)) {
+        continue;
+      }
       let count = 0;
       while (LINK.queue.length && count++ < 16) {
         const DATA = LINK.queue[0];
@@ -6859,7 +6947,7 @@ var RoomSession = class {
       while (this._incoming.length) {
         const MESSAGE = this._incoming.shift();
         this._incomingBytes -= MESSAGE.size ?? 0;
-        if (MESSAGE.value?.op === "retire") {
+        if (MESSAGE.value?.op === "retire" && this._currentAvailabilityMessage(MESSAGE)) {
           this._handle(MESSAGE.from, MESSAGE.value);
         }
       }
@@ -6893,7 +6981,9 @@ var RoomSession = class {
       while (this._incoming.length && count++ < this.membership.maxControlMessagesPerPulse && !this.failure && !this.closed) {
         const MESSAGE = this._incoming.shift();
         this._incomingBytes -= MESSAGE.size ?? 0;
-        this._handle(MESSAGE.from, MESSAGE.value);
+        if (this._currentAvailabilityMessage(MESSAGE)) {
+          this._handle(MESSAGE.from, MESSAGE.value);
+        }
       }
       if (this._departing) {
         this._flush();
