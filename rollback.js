@@ -186,7 +186,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.87.3";
+var VERSION = "0.87.4";
 
 // modules/_rollback-shared/protocol.js
 var RollbackSharedProtocol = class _RollbackSharedProtocol {
@@ -4289,6 +4289,13 @@ var Availability = class {
       }))
     };
   }
+  notePump(now) {
+    this.lastAdvance = now;
+    if (!this.session.activePlayers.includes(this.session.localPlayerId)) {
+      this.recovering = true;
+      this.requested = "resume";
+    }
+  }
   measureStep(elapsed) {
     const ALPHA = this.config.autoTransfer.stepEmaAlpha;
     this.stepMs = this.samples ? this.stepMs * (1 - ALPHA) + elapsed * ALPHA : elapsed;
@@ -7097,22 +7104,37 @@ var RoomSession = class {
     }
     return true;
   }
-  advance(input = this._lastInput) {
+  /** Control-plane participation without submitting input or advancing gameplay. */
+  pumpControl() {
     if (this.closed) {
       throw new Error("room session closed");
+    }
+    this._availability?.notePump(this.clock());
+    this.poll();
+    return {
+      status: this.status,
+      tick: this.tick,
+      ...this.failure ? { failure: this.failure } : {}
+    };
+  }
+  advance(input = this._lastInput, { minimumActivePlayers = 1, commands } = {}) {
+    if (this.closed) {
+      throw new Error("room session closed");
+    }
+    if (minimumActivePlayers !== 1) {
+      INTEGER(minimumActivePlayers, "minimumActivePlayers", 1, this.membership.maxPlayers);
+    }
+    if (commands !== void 0 && !Array.isArray(commands)) {
+      throw new TypeError("commands");
     }
     const SAMPLE = BYTES(input);
     if (SAMPLE.length !== this.inputSize) {
       throw new RangeError("inputSize");
     }
-    this._lastInput = SAMPLE.slice();
-    if (this._availability) {
-      this._availability.lastAdvance = this.clock();
-      if (!this.activePlayers.includes(this.localPlayerId)) {
-        this._availability.recovering = true;
-        this._availability.requested = "resume";
-      }
+    if (minimumActivePlayers === 1) {
+      this._lastInput = SAMPLE.slice();
     }
+    this._availability?.notePump(this.clock());
     this.poll();
     if (this.failure) {
       return {
@@ -7121,6 +7143,9 @@ var RoomSession = class {
         failure: this.failure
       };
     }
+    if (minimumActivePlayers !== 1 && this.activePlayers.length < minimumActivePlayers) {
+      return { status: "held", tick: this.tick };
+    }
     const TR = this._transition;
     if (!this._core || this._availability?.round || this._availability?.recovering || this._availability?.requested === "state-mismatch" || TR && (TR.proposal.reason === "reconnect" || TR.target === null || this.tick >= TR.target)) {
       return {
@@ -7128,8 +7153,15 @@ var RoomSession = class {
         tick: this.tick
       };
     }
+    if (minimumActivePlayers !== 1) {
+      this._lastInput = SAMPLE.slice();
+    }
+    const COMMAND_SUBMISSION = commands?.length && this.ready && this._core.status === "running" ? this.submitInput(SAMPLE, { commands }) : null;
     const RESULT = this._core.advance(SAMPLE);
     RESULT.tick = this.tick;
+    if (COMMAND_SUBMISSION) {
+      RESULT.commandSubmission = COMMAND_SUBMISSION;
+    }
     return RESULT;
   }
   submitInput(input, options) {
