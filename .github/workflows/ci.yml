@@ -73,6 +73,15 @@ jobs:
                   if ! git diff --quiet HEAD^1 HEAD -- modules/emotes/ modules/transport/; then
                       CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 45s node modules/emotes/tests/emotes.e2e.mjs
                   fi
+            - name: Verify signed fixed and dynamic room admission when changed
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/transport/; then
+                      export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)"
+                      timeout 180s node modules/transport/scripts/dynamic-room-browser.mjs --fixed-only
+                      timeout 45s node modules/transport/tests/group-departure.browser.mjs
+                  fi
             - name: Verify scenario mount lifecycle when changed
               shell: bash
               run: |

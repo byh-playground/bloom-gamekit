@@ -310,6 +310,10 @@ export interface RoomTransport {
     close(): void;
 }
 export interface DynamicRoom extends RoomTransport {
+    /** Immutable original host, available only in fixedGroup mode. */
+    readonly initialHostId?: PlayerId;
+    /** Resolves when the most recent resume metadata write completes. False on write failure or no saved identity. */
+    flushResume(): Promise<boolean>;
     readonly room: string;
     readonly role: 'host' | 'join';
     readonly maxPlayers: number;
@@ -327,6 +331,19 @@ export interface DynamicRoom extends RoomTransport {
     close(reason?: string): void;
 }
 export interface DynamicRoomOptions {
+    /** Wait for a fixed 2-5-person mesh, require resume storage, forbid roster changes. */
+    fixedGroup?: boolean;
+    /** Fixed groups only: persist game-owned resume pointer before the unanimous start-ready acknowledgement. */
+    prepareFixedStart?: (
+        metadata: Readonly<{
+            sessionId: string;
+            initialHostId: PlayerId;
+            localPlayerId: PlayerId;
+            players: readonly PlayerId[];
+            epoch: number;
+            room: string;
+        }>,
+    ) => void | Promise<void>;
     expectedSessionId?: string;
     authorizeJoin?: (peerId: PlayerId, context: { sessionId: string; room: string }) => boolean;
     role: 'host' | 'join';
@@ -359,6 +376,11 @@ export interface RoomResumeOptions {
     reset?: boolean;
 }
 export function createNostrDynamicRoom(options: DynamicRoomOptions): Promise<DynamicRoom>;
+/** Explicitly discards resume identity for the selected room and mode. */
+export function resetRoomResume(
+    resume: RoomResumeOptions,
+    scope: { namespace: string; room: string; fixedGroup?: boolean },
+): Promise<void>;
 export interface PublicRoom extends DynamicRoom {
     readonly publicMetrics: Readonly<{
         directoryEntries: number;

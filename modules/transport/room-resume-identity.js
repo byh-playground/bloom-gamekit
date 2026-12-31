@@ -3,6 +3,12 @@ import { integer } from '../deterministic/utilities.js';
 import { createSave as CREATE_SAVE, SaveError as SAVE_ERROR } from '../save/index.js';
 
 class RoomResumeIdentityRules {
+    static scopeNamespace(namespace, fixedGroup = false) {
+        if (typeof namespace !== 'string' || !namespace.trim() || typeof fixedGroup !== 'boolean') {
+            throw new TypeError('resume namespace');
+        }
+        return fixedGroup ? namespace + ':fixed-v1' : namespace;
+    }
     static unreadable(error) {
         return error instanceof SAVE_ERROR && error.kind === 'unreadable';
     }
@@ -34,6 +40,8 @@ class RoomResumeIdentityRules {
                     VALUE.players.length > 5 ||
                     VALUE.players.some((id) => !HEX32.test(id)) ||
                     new Set(VALUE.players).size !== VALUE.players.length ||
+                    (VALUE.fixedHostId !== undefined &&
+                        (!VALUE.players.includes(VALUE.fixedHostId) || typeof VALUE.fixedArmed !== 'boolean')) ||
                     !Number.isSafeInteger(VALUE.epoch) ||
                     VALUE.epoch < 0 ||
                     VALUE.epoch > 65534 ||
@@ -57,9 +65,14 @@ class RoomResumeIdentityRules {
     }
 
     /** Discards the stored room identity, readable or not. */
-    static async resetRoomResume(resume, scope) {
+    static async resetRoomResume(resume, { namespace, room, fixedGroup = false }) {
         RoomResumeIdentityRules.resumeOptions(resume);
-        const RECORD = createResumeRecord(RoomResumeIdentityRules.identitySave(resume, scope));
+        const RECORD = createResumeRecord(
+            RoomResumeIdentityRules.identitySave(resume, {
+                namespace: RoomResumeIdentityRules.scopeNamespace(namespace, fixedGroup),
+                room,
+            }),
+        );
         try {
             await RECORD.open(true);
         } finally {
@@ -67,8 +80,9 @@ class RoomResumeIdentityRules {
         }
     }
 }
-const RESET_ROOM_RESUME = RoomResumeIdentityRules.resetRoomResume;
-export { RESET_ROOM_RESUME as resetRoomResume };
+const RESET_ROOM_RESUME = RoomResumeIdentityRules.resetRoomResume,
+    ROOM_RESUME_NAMESPACE = RoomResumeIdentityRules.scopeNamespace;
+export { RESET_ROOM_RESUME as resetRoomResume, ROOM_RESUME_NAMESPACE as roomResumeNamespace };
 const HEX32 = /^[0-9a-f]{64}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INVALID = 'invalid resume record; explicitly reset for a fresh room',
@@ -242,6 +256,8 @@ class RoomResumeIdentity {
                       coordinatorId: saved.coordinatorId,
                       epoch: saved.epoch,
                       players: [...saved.players],
+                      fixedHostId: saved.fixedHostId,
+                      fixedArmed: saved.fixedArmed,
                   };
 
         return {
@@ -270,13 +286,15 @@ class RoomResumeIdentity {
         this.#record.release();
     };
     #persist(value) {
-        this.#record
+        return this.#record
             .write((draft) => {
                 draft.identity = value;
             })
+            .then(() => true)
             .catch((error) => {
                 this.#close();
                 (0, this.#onWriteFailure)(error);
+                return false;
             });
     }
     #update = (value) => {
@@ -286,11 +304,12 @@ class RoomResumeIdentity {
                 ...value,
                 players: [...value.players],
             };
-            this.#persist(this.#recordValue);
+            return this.#persist(this.#recordValue);
         }
+        return Promise.resolve(false);
     };
     #forget = () => {
         this.#forgotten = true;
-        this.#persist(null);
+        return this.#persist(null);
     };
 }

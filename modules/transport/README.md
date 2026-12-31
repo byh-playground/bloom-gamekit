@@ -505,3 +505,27 @@ const peer = await exchangeGuestProfiles({
 - `new MeshPeerFleet({ send, hostSend, receiveDirect, rtcConfig, signalType, snapshotBytes, payloadBytes, validPayload })`의 `roster({ roomId, epoch, seats, you, host })`에 승인된 좌석 목록을 넘깁니다. 각 좌석에 `controlSeat, connection, index, playerId, activeAt`을 둡니다. `you`와 `host`는 제어 좌석 ID입니다. `signal(packet)`에 인증된 신호를 전달합니다. 방·세대·호스트 변경이나 좌석 연결 교체 시 이전 연결을 닫습니다. 종료할 때 `close()`를 호출합니다.
 - `publish({ tick, sequence, payload })`는 자신을 포함한 직접 입력을 `receiveDirect(binding, input)`으로 전달하고 게스트는 열린 다른 게스트 연결, 호스트는 `hostSend(frame)`으로 전파합니다. 반환값 true는 로컬 입력 처리 성공만 의미합니다. 게스트의 호스트 대상 입력 전송은 별도로 유지합니다.
 - `encodeMeshDirect(input, contract)`와 `readMeshDirect(frame, contract)`는 `{ payloadBytes, validPayload }`로 고정 길이와 내용을 검사합니다. 형식은 태그 250, uint32 틱, float64 안전 정수 순번(빅엔디언), 입력 바이트 순입니다. 잘못된 프레임은 null을 반환합니다.
+
+## 고정 그룹 재접속 (fixedGroup)
+
+경기 시작부터 끝까지 2~5명의 인간 자리가 고정되고 중간에 새로운 참가자를 받지 않는 메시 방식에서 사용합니다. 일반 `createNostrGroupRoom`의 일회성 group-v1 및 기존 동적 방은 변경하지 않습니다.
+
+```js
+const room = await createNostrDynamicRoom({
+    role,
+    room: roomCode,
+    namespace: gameVersion,
+    fixedGroup: true,
+    maxPlayers: humanCount,
+    resume: { adapter, key, reset: false },
+    // 재접속할 때 반드시 이전 SDK 세션을 검증
+    ...(savedSessionId ? { expectedSessionId: savedSessionId } : {}),
+});
+```
+
+- 최초 시작: 기존 고정 방과 같은 code 점유 검사(1,200ms)는 새 host만 실행하고 재접속자는 우회합니다. 원 host가 모든 링크를 모아 정렬된 명부를 제안하고 전체 RTC 메시 준비, 각 참가자의 명부 저장 및 시작 준비 레코드 저장 확인을 전원에게 받은 host가 최종 시작 신호를 보내고 반환합니다. 시작 경계는 epoch 1이며 참가자 전원이 동일한 `players`, `sessionId`, `initialHostId`를 받습니다. 이 상태에서만 시뮬레이션을 시작합니다. 최종 시작 신호 전 host 단절/저장 실패는 방 열기 실패입니다. 게임 자체의 복구 포인터가 필요하면 async 옵션 `prepareFixedStart({sessionId, initialHostId, localPlayerId, players, epoch, room})`에서 저장합니다. 최초 시작 준비에서 한 번 호출하며 실패하면 준비 ACK를 보내지 않아 전원 시작이 차단됩니다. 준비 레코드만 가진 새 페이지는 실제 시작 신호를 받은 원래 참가자와의 인증된 링크를 재구축해야 열리며 저장 레코드 자체로 경기를 시작하지 않습니다. 최종 신호 전달 후 회선 단절까지 분산 원자성을 보장하지는 않으며 RoomSession 체크포인트/정족수가 게임 상태를 보호합니다.
+- 재접속: 동일 저장 서명 identity와 명시한 원 SDK sessionId('expectedSessionId')를 사용해야 합니다. 기존 서명이 없거나 저장된 세션 없이 재접속하지 않습니다. 재접속은 원 명부의 현재 연결 가능한 실제 참가자 링크로 돌아오며 전원 연결을 기다리지는 않습니다. `resumed`와 `resumePeerId`를 이용해 RoomSession의 기존 체크포인트/availability 경로를 사용합니다. 원 host (`initialHostId`)와 현재 coordinator는 별개입니다. 하나의 peer가 광고한 새 epoch나 coordinator를 저장하지 않고 RoomSession 확정 결과만 `setRoster`로 반영합니다.
+- `players`는 원래 명부로 고정되며 다른 signer를 새로 추가하거나 기존 signer를 제거해서 정원을 바꿀 수 없습니다. `activePlayers`, 체크포인트 선정, 분할 안전성, 투표 기준 및 게임 결과는 소비 게임과 RoomSession의 책임입니다. 봇은 전송 명부에 포함시키지 않습니다.
+- `close()`는 일반 페이지 종료이며 서명 저장소를 유지합니다. 명시적인 경기 종료/포기에는 `forgetResume()` 및 `await room.flushResume()`로 마지막 저장 작업의 성공 여부를 확인합니다. 열지 않은 이전 방을 포기할 때 `await resetRoomResume(resume,{namespace,room: roomCode,fixedGroup:true})`를 사용합니다. 다른 게임의 저장 키를 재사용하지 않습니다.
+- 이 모드는 별도 fixed-v1 signaling namespace를 사용하므로 구 클라이언트와 혼용할 수 없습니다. 실제 기기의 NAT·relay 가용성이나 경기 재접속 유예시간은 보장하지 않습니다. SDK의 서명 identity 저장 만료와 게임 내 유예시간은 다릅니다.
+- 검수: `node modules/transport/scripts/dynamic-room-browser.mjs`. 서명된 로컬 Nostr relay fixture와 Chromium의 실제 RTC 연결로 최초 전원/메시, 외부 signer, 중복 live identity, 잘못된 session, 원 host 및 epoch 핸드오프, 초기 host 중단과 저장 실패를 확인합니다. 실기기 2~5대 WAN 검증과 소비 게임의 원 인간 정족수 정책 검증은 별도입니다.

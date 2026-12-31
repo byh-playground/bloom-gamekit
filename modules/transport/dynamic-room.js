@@ -2,7 +2,9 @@ import { PROTOCOL_VERSION, encoder } from '../_rollback-shared/protocol.js';
 import { compareIds, integer, nowMs } from '../deterministic/utilities.js';
 import { createNostrSignaler } from './nostr.js';
 import { createWebRTCPeer } from './webrtc.js';
-import { createRoomResumeIdentity } from './room-resume-identity.js';
+import { createRoomResumeIdentity, roomResumeNamespace } from './room-resume-identity.js';
+import { FixedGroupBarrier } from './fixed-group-barrier.js';
+import { GROUP_ROOM_OCCUPANCY_PROBE_MS } from './group-occupancy.js';
 
 class DynamicRoom {
     static validId(value) {
@@ -34,6 +36,44 @@ const PROBE_MAGIC = new Uint8Array([66, 77, 68, 89, 78, 80, 82, 49]);
 const MAX_SIGNAL_BYTES = 128 * 1024,
     MAX_BACKLOG_BYTES = 2 * 1024 * 1024;
 
+class DynamicTransportInbox {
+    constructor(retain, overflow) {
+        this.awaitingFirst = retain;
+        this.overflow = overflow;
+        this.handlers = new Set();
+        this.queue = [];
+        this.bytes = 0;
+    }
+    push(bytes) {
+        if (this.awaitingFirst && this.handlers.size === 0) {
+            if (this.queue.length >= 32 || this.bytes + bytes.byteLength > MAX_BACKLOG_BYTES) {
+                this.overflow();
+                return;
+            }
+            this.queue.push(bytes.slice());
+            this.bytes += bytes.byteLength;
+            return;
+        }
+        for (const FN of [...this.handlers]) {
+            FN(bytes);
+        }
+    }
+    subscribe = (fn) => {
+        if (typeof fn !== 'function') {
+            throw new TypeError('dynamic transport subscriber');
+        }
+        this.handlers.add(fn);
+        if (this.awaitingFirst) {
+            this.awaitingFirst = false;
+            for (const BYTES of this.queue.splice(0)) {
+                fn(BYTES);
+            }
+            this.bytes = 0;
+        }
+        return () => this.handlers.delete(fn);
+    };
+}
+
 /** Ongoing 1..5-player mesh connectivity. RTC connection is not roster admission.
  * A RoomSession owns admission, snapshots, committed epochs and graceful succession.
  * Optional resume keeps the room-scoped signing identity in a save record across reload.
@@ -42,6 +82,10 @@ export async function createNostrDynamicRoom(...args) {
     return new NostrDynamicRoom().open(...args);
 }
 class NostrDynamicRoom {
+    #fixed;
+    #fixedMode;
+    #fixedProbeUntil;
+    #persistedResume;
     #role;
     #room;
     #maxPlayers;
@@ -105,6 +149,8 @@ class NostrDynamicRoom {
         retryMs = 1500,
         advertiseIntervalMs = 5000,
         resume,
+        fixedGroup = false,
+        prepareFixedStart,
         resumeProbeMs = 1500,
         relays,
         rtcConfig,
@@ -116,6 +162,18 @@ class NostrDynamicRoom {
         authorizeJoin = () => true,
     } = {}) {
         const OWNER = this;
+        this.#fixedMode = fixedGroup;
+        this.#fixedProbeUntil = 0;
+        this.#persistedResume = Promise.resolve(false);
+        if (typeof fixedGroup !== 'boolean' || (fixedGroup && (!resume || maxPlayers < 2))) {
+            throw new TypeError('fixed group requires 2-5 players and resume storage');
+        }
+        if (prepareFixedStart !== undefined && (!fixedGroup || typeof prepareFixedStart !== 'function')) {
+            throw new TypeError('prepareFixedStart requires fixedGroup and a callback');
+        }
+        if (fixedGroup) {
+            namespace = roomResumeNamespace(namespace, true);
+        }
         this.#role = role;
         this.#room = room;
         this.#maxPlayers = maxPlayers;
@@ -258,8 +316,26 @@ class NostrDynamicRoom {
             this.#resumeIdentity.identity.close();
             throw new Error('resume session does not match expectedSessionId; explicitly reset');
         }
+        if (
+            this.#fixedMode &&
+            ((this.#expectedSessionId !== undefined && !this.#resumed) ||
+                (this.#resumed && this.#expectedSessionId === undefined))
+        ) {
+            this.#signaler.close();
+            this.#resumeIdentity.identity.close();
+            throw new Error('fixed group resume requires the original identity and expected session; explicitly reset');
+        }
+        if (
+            this.#fixedMode &&
+            SAVED?.sessionId &&
+            (!SAVED.fixedArmed || !SAVED.fixedHostId || SAVED.players.length !== this.#maxPlayers || !this.#resumed)
+        ) {
+            this.#signaler.close();
+            this.#resumeIdentity.identity.close();
+            throw new Error('incomplete fixed group; explicitly reset');
+        }
         this.#resumeTargets = new Set(this.#resumed ? SAVED.players : []);
-        this.#establishing = this.#role === 'join' || this.#resumed;
+        this.#establishing = this.#role === 'join' || this.#resumed || this.#fixedMode;
         this.#incarnations = new Map([[this.#self, this.#incarnation]]);
         this.#resumeApproved = new Set();
         this.#resumeChecks = new Map();
@@ -271,10 +347,56 @@ class NostrDynamicRoom {
         this.#meshPlayers = new Set(this.#players);
         this.#meshUntil = this.#resumed ? Infinity : 0;
         this.#hasBeenAdmitted = this.#players.includes(this.#self);
-        this.#allowBranchReconnect = false;
+        this.#allowBranchReconnect = this.#fixedMode && this.#resumed;
         this.#disposed = false;
         this.#settled = false;
         this.#backlogBytes = 0;
+
+        if (this.#fixedMode && !this.#resumed && this.#role === 'host') {
+            this.#fixedProbeUntil = nowMs() + GROUP_ROOM_OCCUPANCY_PROBE_MS;
+        }
+        if (this.#fixedMode) {
+            this.#fixed = new FixedGroupBarrier({
+                count: this.#maxPlayers,
+                self: this.#self,
+                host: this.#coordinatorId,
+                resumed: this.#resumed ? SAVED : null,
+                send: (to, op, players) => this.#send(to, op, { players }),
+                connect: (players) => {
+                    this.#inviteMesh(players);
+                    for (const ID of players) {
+                        if (ID !== this.#self) {
+                            this.#ensurePeer(ID).catch(() => {});
+                        }
+                    }
+                },
+                commit: async (players, host, armed) => {
+                    if (this.#disposed) {
+                        return false;
+                    }
+                    if (!armed) {
+                        this.#setRoster({ epoch: 1, players, coordinatorId: host, allowBranchReconnect: true });
+                    } else if (prepareFixedStart) {
+                        await prepareFixedStart(
+                            Object.freeze({
+                                sessionId: this.#sessionId,
+                                initialHostId: host,
+                                localPlayerId: this.#self,
+                                players: Object.freeze([...players]),
+                                epoch: this.#epoch,
+                                room: this.#room,
+                            }),
+                        );
+                    }
+                    if (this.#disposed) {
+                        return false;
+                    }
+                    return this.#saveResume({ fixedHostId: host, fixedArmed: armed });
+                },
+                start: () => this.#finish(),
+                fail: this.#close,
+            });
+        }
 
         let nextAdvertisement = 0;
 
@@ -289,6 +411,9 @@ class NostrDynamicRoom {
             role: this.#role,
             maxPlayers: this.#maxPlayers,
             resumed: this.#resumed,
+            get initialHostId() {
+                return OWNER.#fixed?.host;
+            },
             get resumePeerId() {
                 return OWNER.#resumePeerId;
             },
@@ -344,8 +469,11 @@ class NostrDynamicRoom {
             reconnect(id) {
                 return OWNER.#ensurePeer(id, true);
             },
+            flushResume() {
+                return OWNER.#persistedResume;
+            },
             forgetResume() {
-                OWNER.#resumeIdentity?.forget();
+                OWNER.#persistedResume = OWNER.#resumeIdentity?.forget() ?? Promise.resolve(false);
             },
             disconnect(id) {
                 if (!DynamicRoom.validId(id) || id === OWNER.#self) {
@@ -418,11 +546,17 @@ class NostrDynamicRoom {
                     this.#forgetBacklog(KEY);
                 }
             }
-            if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement) {
+            if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement && NOW >= this.#fixedProbeUntil) {
                 nextAdvertisement = NOW + advertiseIntervalMs;
                 this.#advertise();
             }
-            if (!this.#settled && this.#establishing) {
+            if (this.#fixed && !this.#resumed && !this.#settled) {
+                this.#fixed.pulse(this.#transports);
+            }
+            if (
+                (!this.#settled && this.#establishing && (this.#role !== 'host' || this.#resumed)) ||
+                (this.#fixedMode && this.#resumed && this.#transports.size < this.#maxPlayers - 1)
+            ) {
                 if (this.#resumed) {
                     this.#send('*', 'discover', {
                         resumeSession: this.#sessionId,
@@ -477,7 +611,9 @@ class NostrDynamicRoom {
         });
         if (!this.#disposed) {
             this.#saveResume();
-            if (!this.#establishing) {
+            if (this.#fixed && !this.#resumed && this.#role === 'host') {
+                this.#send('*', 'discover');
+            } else if (!this.#establishing) {
                 this.#advertise();
                 this.#finish();
             } else {
@@ -785,7 +921,13 @@ class NostrDynamicRoom {
             },
         };
     };
-    #saveResume() {
+    #saveResume(fixedOverride) {
+        if (this.#fixedMode && !fixedOverride && !this.#fixed?.committedRoster) {
+            return Promise.resolve(false);
+        }
+        if (this.#fixedMode && !fixedOverride && this.#fixed?.phase !== 'started') {
+            return Promise.resolve(false);
+        }
         if (!this.#resumeIdentity || !this.#sessionId) {
             return;
         }
@@ -796,12 +938,14 @@ class NostrDynamicRoom {
         if (this.#players.includes(this.#self)) {
             this.#hasBeenAdmitted = true;
         }
-        this.#resumeIdentity.update({
+        this.#persistedResume = this.#resumeIdentity.update({
             sessionId: this.#sessionId,
             coordinatorId: this.#coordinatorId,
             epoch: this.#epoch,
             players: this.#players,
+            ...(this.#fixedMode ? (fixedOverride ?? { fixedHostId: this.#fixed.host, fixedArmed: true }) : {}),
         });
+        return this.#persistedResume;
     }
     #acceptIncarnations(value, next) {
         if (!value || typeof value !== 'object') {
@@ -817,7 +961,9 @@ class NostrDynamicRoom {
         }
     }
     #wrapTransport(link, raw) {
-        const HANDLERS = new Set();
+        const INBOX = new DynamicTransportInbox(this.#fixedMode, () =>
+            this.#failLink(link, new Error('fixed group transport startup backlog capacity')),
+        );
         link.removeRaw = raw.subscribe((bytes) => {
             if (bytes.length === 25 && PROBE_MAGIC.every((value, i) => bytes[i] === value)) {
                 if (bytes[8] === 1) {
@@ -829,9 +975,7 @@ class NostrDynamicRoom {
                 }
                 return;
             }
-            for (const FN of [...HANDLERS]) {
-                FN(bytes);
-            }
+            INBOX.push(bytes);
         });
         return {
             get state() {
@@ -842,13 +986,7 @@ class NostrDynamicRoom {
             },
             send: (data) => raw.send(data),
             close: () => link.peer.close(),
-            subscribe(fn) {
-                if (typeof fn !== 'function') {
-                    throw new TypeError('dynamic transport subscriber');
-                }
-                HANDLERS.add(fn);
-                return () => HANDLERS.delete(fn);
-            },
+            subscribe: INBOX.subscribe,
             subscribeStatus: (fn) => raw.subscribeStatus?.(fn) ?? (() => {}),
         };
     }
@@ -1006,9 +1144,13 @@ class NostrDynamicRoom {
                 if (
                     !this.#disposed &&
                     this.#establishing &&
-                    (link.id === this.#coordinatorId || (this.#resumed && this.#coordinatorId === this.#self))
+                    (!this.#fixedMode || this.#resumed) &&
+                    (this.#fixedMode
+                        ? this.#resumed && this.#resumeApproved.has(link.id)
+                        : link.id === this.#coordinatorId || (this.#resumed && this.#coordinatorId === this.#self))
                 ) {
                     this.#resumePeerId ??= link.id;
+                    this.#fixed?.authorizeRecovery();
                     this.#finish();
                 }
             })
@@ -1077,17 +1219,27 @@ class NostrDynamicRoom {
         }
     }
     #advertise(to = '*') {
-        if (this.#coordinatorId !== this.#self || (this.#resumed && !this.#settled)) {
+        if (
+            this.#coordinatorId !== this.#self ||
+            nowMs() < this.#fixedProbeUntil ||
+            (this.#resumed && !this.#settled) ||
+            (this.#fixed?.players &&
+                this.#fixed.phase !== 'started' &&
+                (to === '*' || this.#fixed.players.includes(to)))
+        ) {
             return;
         }
         this.#send(to, 'hello', {
             players: this.#players,
             maxPlayers: this.#maxPlayers,
-            accepting: this.#players.length < this.#maxPlayers,
+            accepting: this.#players.length < this.#maxPlayers && !this.#fixed?.players,
         });
     }
     #inviteMesh(value) {
         const NEXT = DynamicRoom.roster(value, this.#maxPlayers);
+        if (this.#fixed?.players && NEXT.some((id) => !this.#fixed.players.includes(id))) {
+            throw new Error('fixed mesh must use original roster');
+        }
         if (!NEXT.includes(this.#self) || !NEXT.includes(this.#coordinatorId)) {
             throw new TypeError('dynamic mesh requires local player and coordinator');
         }
@@ -1111,6 +1263,9 @@ class NostrDynamicRoom {
         }
         const NEXT = DynamicRoom.roster(value?.players, this.#maxPlayers),
             NEXT_EPOCH = integer(value?.epoch, 'epoch', 0, 65534);
+        if (this.#fixed?.players && !this.#fixed.matches(NEXT)) {
+            throw new Error('fixed roster cannot change');
+        }
         if (!DynamicRoom.validId(value?.coordinatorId) || !NEXT.includes(value.coordinatorId)) {
             throw new TypeError('dynamic roster coordinator');
         }
@@ -1238,6 +1393,7 @@ class NostrDynamicRoom {
             if (
                 M.resumeSession === this.#sessionId &&
                 this.#players.includes(FROM) &&
+                (!this.#fixedMode || this.#fixed.phase === 'started') &&
                 DynamicRoom.validId(M.incarnation)
             ) {
                 this.#send(FROM, 'resume-hello', {
@@ -1253,7 +1409,7 @@ class NostrDynamicRoom {
         if (
             M.op === 'resume-hello' &&
             this.#resumed &&
-            !this.#settled &&
+            (!this.#settled || (this.#fixedMode && !this.#transports.has(FROM))) &&
             M.sessionId === this.#sessionId &&
             this.#players.includes(FROM) &&
             DynamicRoom.validId(M.incarnation)
@@ -1266,6 +1422,18 @@ class NostrDynamicRoom {
                 return;
             }
             if (!next.includes(this.#self) || !next.includes(FROM) || !next.includes(M.coordinatorId)) {
+                return;
+            }
+            if (this.#fixedMode) {
+                if (!this.#fixed.matches(next) || M.targetIncarnation !== this.#incarnation || M.epoch < this.#epoch) {
+                    return;
+                }
+                // Do not install a single peer's coordinator/epoch as committed state; RoomSession decides.
+                if (this.#resumeApproved.has(FROM)) {
+                    return;
+                }
+                this.#incarnations.set(FROM, M.incarnation);
+                this.#ensurePeer(FROM).catch(() => {});
                 return;
             }
             this.#players = next;
@@ -1282,11 +1450,29 @@ class NostrDynamicRoom {
             }
             return;
         }
+        if (
+            this.#fixedMode &&
+            !this.#resumed &&
+            this.#role === 'host' &&
+            M.op === 'hello' &&
+            FROM !== this.#self &&
+            M.coordinatorId === FROM &&
+            DynamicRoom.validId(M.sessionId) &&
+            M.sessionId !== this.#sessionId
+        ) {
+            if (this.#fixed.phase === 'forming') {
+                this.#close('room code is already in use');
+            } else {
+                this.#advertise(FROM);
+            }
+            return;
+        }
         if (M.op === 'hello' && this.#expectedSessionId !== undefined && M.sessionId !== this.#expectedSessionId) {
             return;
         }
         if (
             M.op === 'hello' &&
+            !this.#fixed?.players &&
             !this.#resumed &&
             !this.#settled &&
             this.#role === 'join' &&
@@ -1310,10 +1496,11 @@ class NostrDynamicRoom {
                 this.#close('dynamic room maxPlayers mismatch');
                 return;
             }
-            if (M.accepting === false && !known.includes(this.#self)) {
+            if (M.accepting === false && (!known.includes(this.#self) || this.#fixedMode)) {
                 this.#close('dynamic room is full');
                 return;
             }
+            this.#fixed?.setHost(FROM);
             this.#coordinatorId = FROM;
             this.#sessionId = M.sessionId;
             this.#players = known;
@@ -1337,17 +1524,49 @@ class NostrDynamicRoom {
         ) {
             return;
         }
+        if (this.#fixed && typeof M.op === 'string' && M.op.startsWith('fixed-')) {
+            if (this.#resumed || M.incarnation !== this.#incarnations.get(FROM) || (M.epoch !== 0 && M.epoch !== 1)) {
+                return;
+            }
+            let next;
+            try {
+                next = DynamicRoom.roster(M.players, this.#maxPlayers);
+            } catch {
+                return;
+            }
+            if (
+                next.length !== this.#maxPlayers ||
+                next.join('\n') !== M.players.join('\n') ||
+                !next.includes(FROM) ||
+                !next.includes(this.#self) ||
+                !next.includes(this.#fixed.host)
+            ) {
+                return;
+            }
+            this.#fixed.receive(FROM, M.op, next, this.#transports);
+            return;
+        }
         if (
             M.op === 'resume-request' &&
             this.#players.includes(FROM) &&
             M.resumeSession === this.#sessionId &&
-            DynamicRoom.validId(M.incarnation)
+            (!this.#fixedMode || this.#fixed.phase === 'started') &&
+            DynamicRoom.validId(M.incarnation) &&
+            (!this.#fixedMode || M.targetIncarnation === this.#incarnation)
         ) {
             this.#approveResume(FROM, M.incarnation);
             return;
         }
-        if (M.op === 'resume-reject' && this.#resumed && this.#players.includes(FROM)) {
-            if (!this.#settled) {
+        if (
+            M.op === 'resume-reject' &&
+            this.#resumed &&
+            this.#players.includes(FROM) &&
+            (!this.#fixedMode ||
+                (M.targetIncarnation === this.#incarnation &&
+                    this.#links.get(FROM)?.resuming &&
+                    !this.#resumeApproved.has(FROM)))
+        ) {
+            if (this.#fixedMode || !this.#settled) {
                 this.#close('duplicate live resume identity');
             } else if (this.#links.get(FROM)?.resuming) {
                 this.#failLink(this.#links.get(FROM), new Error('duplicate live resume identity'));
@@ -1360,7 +1579,8 @@ class NostrDynamicRoom {
             this.#players.includes(FROM) &&
             DynamicRoom.validId(M.incarnation) &&
             Number.isSafeInteger(M.generation) &&
-            M.generation > 0
+            M.generation > 0 &&
+            (!this.#fixedMode || M.targetIncarnation === this.#incarnation)
         ) {
             if (this.#resumeApproved.has(FROM)) {
                 return;
@@ -1385,6 +1605,9 @@ class NostrDynamicRoom {
                     targetIncarnation: M.incarnation,
                     reason: 'duplicate live identity; use resume',
                 });
+                return;
+            }
+            if (this.#fixed?.players && !this.#fixed.players.includes(FROM)) {
                 return;
             }
             if (!this.#players.includes(FROM) && !this.#candidates.has(FROM)) {
@@ -1437,7 +1660,11 @@ class NostrDynamicRoom {
             } catch {
                 return;
             }
-            if (!next.includes(this.#self) || !next.includes(this.#coordinatorId)) {
+            if (
+                !next.includes(this.#self) ||
+                !next.includes(this.#coordinatorId) ||
+                (this.#fixed?.players && next.some((id) => !this.#fixed.players.includes(id)))
+            ) {
                 return;
             }
             this.#acceptIncarnations(M.peerIncarnations, next);
@@ -1451,6 +1678,9 @@ class NostrDynamicRoom {
             return;
         }
         if (!this.#accepted(FROM) || M.incarnation !== this.#incarnations.get(FROM)) {
+            return;
+        }
+        if (this.#fixedMode && this.#resumed && !this.#settled && !this.#resumeApproved.has(FROM)) {
             return;
         }
         if (M.op === 'request' && this.#leader(FROM) && Number.isSafeInteger(M.generation) && M.generation >= 0) {
