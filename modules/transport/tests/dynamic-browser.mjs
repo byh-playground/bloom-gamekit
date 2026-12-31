@@ -1,6 +1,7 @@
 import { PresentationEventQueue } from '../../../dist/presentation-events.js';
 import {
     createNostrDynamicRoom,
+    resetRoomResume,
     createNostrPublicRoom,
     createNostrSignaler,
     createWebRTCPeer,
@@ -803,4 +804,414 @@ export async function runDynamicRoomScenario({
         ROOMS.forEach((r) => r.close());
         ACTORS.forEach((a) => a.dispose());
     }
+}
+
+export async function runFixedGroupScenario({ paced = false } = {}) {
+    const NAMESPACE = 'fixed-' + crypto.randomUUID();
+    const STORES = Array.from({ length: 4 }, () => MEMORY_ADAPTER());
+    const ROOMS = [],
+        PREPARED = [];
+    const OPTIONS = (i, extra = {}) => ({
+        namespace: NAMESPACE,
+        room: '7842',
+        role: i === 0 ? 'host' : 'join',
+        maxPlayers: 4,
+        fixedGroup: true,
+        retryMs: paced ? 1500 : 100,
+        advertiseIntervalMs: paced ? 5000 : 250,
+        timeoutMs: paced ? 60000 : 16000,
+        peerTimeoutMs: paced ? 20000 : 10000,
+        resumeProbeMs: paced ? 1500 : 500,
+        rtcConfig: { iceServers: [] },
+        resume: { adapter: STORES[i] },
+        prepareFixedStart: (metadata) => PREPARED.push({ i, ...metadata }),
+        signalerFactory: (opts) =>
+            createNostrSignaler({
+                ...opts,
+                relays: ['wss://fixture.invalid'],
+                WebSocketImpl: LocalRelay,
+                publishIntervalMs: paced ? 500 : 0,
+            }),
+        ...extra,
+    });
+    try {
+        let hostReady = false,
+            connected = 0;
+        const HOST = createNostrDynamicRoom(
+            OPTIONS(0, {
+                onStatus: (event) => {
+                    if (event.type === 'peer-connected') {
+                        connected++;
+                    }
+                },
+            }),
+        ).then((r) => {
+            hostReady = true;
+            ROOMS[0] = r;
+            return r;
+        });
+        const GUESTS = [1, 2].map((i) =>
+            createNostrDynamicRoom(OPTIONS(i)).then((r) => {
+                ROOMS[i] = r;
+                return r;
+            }),
+        );
+        const PREPARE_DEADLINE = performance.now() + (paced ? 30000 : 10000);
+        while (connected < 2 && performance.now() < PREPARE_DEADLINE) {
+            await SLEEP(25);
+        }
+        assert(connected === 2 && !hostReady, 'host cannot start with two of three guests connected');
+        GUESTS.push(
+            createNostrDynamicRoom(OPTIONS(3)).then((r) => {
+                ROOMS[3] = r;
+                return r;
+            }),
+        );
+        await Promise.all([HOST, ...GUESTS]);
+        const IDS = ROOMS[0].players;
+        const HOST_ID = ROOMS[0].localPlayerId;
+        const SESSION_ID = ROOMS[0].sessionId;
+        assert(
+            PREPARED.length === 4 &&
+                PREPARED.every(
+                    (p) =>
+                        p.initialHostId === HOST_ID &&
+                        p.sessionId === SESSION_ID &&
+                        p.players.join() === IDS.join() &&
+                        p.localPlayerId === ROOMS[p.i].localPlayerId &&
+                        p.epoch === 1,
+                ),
+            'every game pointer prepared exactly once before fixed room opens',
+        );
+        assert(
+            IDS.length === 4 &&
+                ROOMS.every(
+                    (r) =>
+                        r.epoch === 1 &&
+                        r.initialHostId === HOST_ID &&
+                        r.sessionId === SESSION_ID &&
+                        r.players.join() === IDS.join() &&
+                        r.transports.size === 3,
+                ),
+            'identical committed roster and full mesh ' +
+                JSON.stringify(
+                    ROOMS.map((r) => ({
+                        epoch: r.epoch,
+                        host: r.initialHostId === HOST_ID,
+                        sess: r.sessionId === SESSION_ID,
+                        players: r.players.length,
+                        match: r.players.join() === IDS.join(),
+                        links: r.transports.size,
+                    })),
+                ),
+        );
+        const STARTUP = new Promise((resolve) =>
+            ROOMS[0].transports.get(ROOMS[1].localPlayerId).subscribe((bytes) => resolve(bytes[0])),
+        );
+        ROOMS[1].transports.get(HOST_ID).send(new Uint8Array([37]));
+        assert((await STARTUP) === 37, 'application data crosses committed mesh');
+        if (paced) {
+            return { passed: true, paced: true, members: IDS.length, epoch: 1 };
+        }
+        const OUTSIDER = await createNostrDynamicRoom(
+            OPTIONS(3, { resume: { adapter: MEMORY_ADAPTER() }, timeoutMs: 3000 }),
+        ).then(
+            (r) => {
+                r.close();
+                return false;
+            },
+            () => true,
+        );
+        assert(OUTSIDER, 'new signer not admitted after start');
+        const ID = ROOMS[1].localPlayerId;
+        // A second page using the same persisted signing credential must not replace a live peer.
+        const DUPLICATE = await createNostrDynamicRoom(
+            OPTIONS(1, { expectedSessionId: SESSION_ID, timeoutMs: 3000 }),
+        ).then(
+            (r) => {
+                r.close();
+                return false;
+            },
+            () => true,
+        );
+        assert(DUPLICATE && !ROOMS[1].closed, 'duplicate live signer rejected');
+        ROOMS[1].close();
+        ROOMS[1] = await createNostrDynamicRoom(OPTIONS(1, { expectedSessionId: SESSION_ID }));
+        assert(
+            ROOMS[1].resumed &&
+                ROOMS[1].localPlayerId === ID &&
+                ROOMS[1].initialHostId === HOST_ID &&
+                ROOMS[1].players.join() === IDS.join(),
+            'same signer restores original roster',
+        );
+        const STALE = await createNostrDynamicRoom(OPTIONS(1, { expectedSessionId: 'wrong-session' })).then(
+            (r) => {
+                r.close();
+                return false;
+            },
+            () => true,
+        );
+        assert(STALE, 'foreign session rejected');
+        const DEADLINE = performance.now() + 10000;
+        while (ROOMS[1].transports.size !== 3 && performance.now() < DEADLINE) {
+            await SLEEP(25);
+        }
+        assert(ROOMS[1].transports.size === 3, 'reconnected all original mesh edges');
+        // Simulate already confirmed coordinator migration, then reload the original host.
+        const NEXT_HOST = ROOMS[2].localPlayerId;
+        ROOMS[0].close();
+        ROOMS.slice(1).forEach((room) =>
+            room.setRoster({ epoch: 2, players: [...IDS], coordinatorId: NEXT_HOST, allowBranchReconnect: true }),
+        );
+        assert(
+            (await Promise.all(ROOMS.slice(1).map((room) => room.flushResume()))).every(Boolean),
+            'migration metadata persisted',
+        );
+        ROOMS[0] = await createNostrDynamicRoom(OPTIONS(0, { expectedSessionId: SESSION_ID }));
+        assert(
+            ROOMS[0].resumed &&
+                ROOMS[0].initialHostId === HOST_ID &&
+                ROOMS[0].localPlayerId === HOST_ID &&
+                ROOMS[0].coordinatorId === HOST_ID &&
+                ROOMS[0].epoch === 1,
+            'original host reload retains local saved epoch until a RoomSession checkpoint quorum',
+        );
+        // Simulate the result of the checkpoint quorum, never a unilateral transport hello.
+        ROOMS[0].setRoster({ epoch: 2, players: [...IDS], coordinatorId: NEXT_HOST, allowBranchReconnect: true });
+        assert(await ROOMS[0].flushResume(), 'new confirmed authority persisted');
+        ROOMS[0].close();
+        ROOMS[0] = await createNostrDynamicRoom(OPTIONS(0, { expectedSessionId: SESSION_ID }));
+        assert(
+            ROOMS[0].initialHostId === HOST_ID && ROOMS[0].coordinatorId === NEXT_HOST && ROOMS[0].epoch === 2,
+            'original host seat retained across confirmed migration',
+        );
+        let rejected = false;
+        try {
+            ROOMS[1].setRoster({ epoch: 2, players: [ID], coordinatorId: ID });
+        } catch {
+            rejected = true;
+        }
+        assert(rejected, 'cannot change original membership');
+        const NO_SESSION = await createNostrDynamicRoom(OPTIONS(1)).then(
+            (room) => {
+                room.close();
+                return false;
+            },
+            () => true,
+        );
+        assert(NO_SESSION, 'existing fixed identity requires explicit expected session');
+        ROOMS[0].forgetResume();
+        assert(await ROOMS[0].flushResume(), 'explicit forget persisted');
+        ROOMS[0].close();
+        const FORGOTTEN = await createNostrDynamicRoom(OPTIONS(0, { expectedSessionId: SESSION_ID })).then(
+            (room) => {
+                room.close();
+                return false;
+            },
+            () => true,
+        );
+        assert(FORGOTTEN, 'missing credential cannot resume saved session');
+        ROOMS[1].close();
+        await resetRoomResume({ adapter: STORES[1] }, { namespace: NAMESPACE, room: '7842', fixedGroup: true });
+        const RESET = await createNostrDynamicRoom(OPTIONS(1, { expectedSessionId: SESSION_ID })).then(
+            (room) => {
+                room.close();
+                return false;
+            },
+            () => true,
+        );
+        assert(RESET, 'explicit reset removes fixed identity');
+        assert(ROOMS[2].players.join() === IDS.join(), 'other original seats unchanged');
+        assert(PREPARED.length === 4, 'resume does not replace original game pointer');
+
+        return {
+            passed: true,
+            members: IDS.length,
+            epoch: 1,
+            outsider: OUTSIDER,
+            stale: STALE,
+            duplicate: DUPLICATE,
+            explicitSessionRequired: NO_SESSION,
+            forgotten: FORGOTTEN,
+            reset: RESET,
+            rejected,
+            resumed: ROOMS[1].resumed,
+        };
+    } finally {
+        ROOMS.forEach((r) => r?.close());
+    }
+}
+
+export async function runFixedGroupFailureScenario() {
+    const NAMESPACE = 'fixed-failure-' + crypto.randomUUID();
+    const CONTROLLERS = [new AbortController(), new AbortController()];
+    const OPTIONS = (i, extra = {}) => ({
+        namespace: NAMESPACE,
+        room: '7843',
+        role: i === 0 ? 'host' : 'join',
+        maxPlayers: 3,
+        fixedGroup: true,
+        retryMs: 100,
+        advertiseIntervalMs: 250,
+        timeoutMs: 3000,
+        peerTimeoutMs: 2500,
+        signal: CONTROLLERS[i]?.signal,
+        resume: { adapter: MEMORY_ADAPTER() },
+        rtcConfig: { iceServers: [] },
+        signalerFactory: (opts) =>
+            createNostrSignaler({
+                ...opts,
+                relays: ['wss://fixture.invalid'],
+                WebSocketImpl: LocalRelay,
+                publishIntervalMs: 0,
+            }),
+        ...extra,
+    });
+    const FAIL_CLOSED = async (promise) =>
+        promise.then(
+            (room) => {
+                room.close();
+                return false;
+            },
+            () => true,
+        );
+    let connected = false;
+    const INCOMPLETE = FAIL_CLOSED(
+        createNostrDynamicRoom(
+            OPTIONS(0, {
+                onStatus(event) {
+                    if (event.type === 'peer-connected') {
+                        connected = true;
+                    }
+                },
+            }),
+        ),
+    );
+    const PEER = FAIL_CLOSED(createNostrDynamicRoom(OPTIONS(1)));
+    const DEADLINE = performance.now() + 2200;
+    while (!connected && performance.now() < DEADLINE) {
+        await SLEEP(25);
+    }
+    assert(connected, 'pre-start host failure with actual connected peer');
+    CONTROLLERS[0].abort();
+    const ABORTED = (await Promise.all([INCOMPLETE, PEER])).every(Boolean);
+    assert(ABORTED, 'no fixed room released on host loss before full barrier');
+
+    let failing = false,
+        writeFailed = false;
+    const MEMORY = MEMORY_ADAPTER();
+    const FLAKY = {
+        channelName: null,
+        transact: (key, body) =>
+            failing ? Promise.reject(new Error('fixed commit storage denied')) : MEMORY.transact(key, body),
+    };
+    const COMMON = {
+        namespace: NAMESPACE + ':write',
+        maxPlayers: 2,
+        signal: undefined,
+        timeoutMs: 6500,
+        peerTimeoutMs: 5000,
+    };
+    const A = FAIL_CLOSED(
+        createNostrDynamicRoom(
+            OPTIONS(0, {
+                ...COMMON,
+                resume: { adapter: FLAKY },
+                onStatus(event) {
+                    if (event.type === 'room-ready') {
+                        failing = true;
+                    }
+                    if (event.type === 'resume-save-failed') {
+                        writeFailed = true;
+                    }
+                },
+            }),
+        ),
+    );
+    const B = FAIL_CLOSED(createNostrDynamicRoom(OPTIONS(1, COMMON)));
+    const WRITE_REJECTED = (await Promise.all([A, B])).every(Boolean);
+    assert(writeFailed && WRITE_REJECTED, 'commit storage failure never releases fixed group');
+    let armFailed = false;
+    const STORES = Array.from({ length: 4 }, () => MEMORY_ADAPTER());
+    const ARM_FLAKY = {
+        channelName: null,
+        transact: (key, body) =>
+            STORES[3].transact(key, (stored) => {
+                const NEXT = body(stored);
+                if (NEXT.write && stored?.identity?.fixedArmed === false && NEXT.value.identity?.fixedArmed === true) {
+                    armFailed = true;
+                    throw new Error('fixed arm storage denied');
+                }
+                return NEXT;
+            }),
+    };
+    const ARM_OPTIONS = { ...COMMON, namespace: NAMESPACE + ':arm', maxPlayers: 4, timeoutMs: 9000 };
+    const ARM_REJECTED = (
+        await Promise.all(
+            STORES.map((adapter, i) =>
+                FAIL_CLOSED(
+                    createNostrDynamicRoom(
+                        OPTIONS(i, { ...ARM_OPTIONS, resume: { adapter: i === 3 ? ARM_FLAKY : adapter, key: 'arm' } }),
+                    ),
+                ),
+            ),
+        )
+    ).every(Boolean);
+    const ARM_RECORD = await STORES[0].transact('arm', (stored) => ({
+        value: { armed: stored.identity.fixedArmed, sessionId: stored.identity.sessionId },
+        write: false,
+    }));
+    assert(
+        armFailed && ARM_REJECTED && ARM_RECORD.armed,
+        'one guest arm failure; another armed record exists but zero room releases',
+    );
+    const NO_RELEASE = await FAIL_CLOSED(
+        createNostrDynamicRoom(
+            OPTIONS(0, {
+                ...ARM_OPTIONS,
+                timeoutMs: 2500,
+                peerTimeoutMs: 2000,
+                expectedSessionId: ARM_RECORD.sessionId,
+                resume: { adapter: STORES[0], key: 'arm' },
+            }),
+        ),
+    );
+    assert(NO_RELEASE, 'armed record alone cannot create a new started match');
+    let prepareFailed = false,
+        preparedCount = 0;
+    const POINTER_REJECTED = (
+        await Promise.all(
+            Array.from({ length: 2 }, (_, i) =>
+                FAIL_CLOSED(
+                    createNostrDynamicRoom(
+                        OPTIONS(i, {
+                            ...COMMON,
+                            namespace: NAMESPACE + ':pointer',
+                            prepareFixedStart: async () => {
+                                preparedCount++;
+                                if (i === 1) {
+                                    prepareFailed = true;
+                                    throw new Error('game pointer persistence denied');
+                                }
+                            },
+                        }),
+                    ),
+                ),
+            ),
+        )
+    ).every(Boolean);
+    assert(
+        prepareFailed && preparedCount === 2 && POINTER_REJECTED,
+        'game resume pointer write failure never releases fixed group',
+    );
+    return {
+        passed: true,
+        pointerRejected: POINTER_REJECTED,
+        aborted: ABORTED,
+        writeRejected: WRITE_REJECTED,
+        writeFailed,
+        armFailed,
+        armRejected: ARM_REJECTED,
+        armedWithoutReleaseRejected: NO_RELEASE,
+    };
 }
