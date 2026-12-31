@@ -76,24 +76,25 @@ class PumpMesh {
                 this.connect(a, b);
             }
         }
-        this.sessions = this.rooms.map((room, index) =>
-            createRoomSession({
-                mode: 'online',
-                room,
-                simulationVersion: 'control-only-v1',
-                inputSize: 1,
-                profile: {
-                    ...profiles.action,
-                    tickRate: 20,
-                    baseInputDelayTicks: 0,
-                    adaptiveInputDelay: false,
-                    pacingPolicy: 'none',
-                },
-                availability: { mode: 'available' },
-                adapter: this.worlds[index],
-                clock: () => this.now,
-            }),
-        );
+        this.sessions = this.rooms.map((room, index) => this.createSession(room, index));
+    }
+    createSession(room, index) {
+        return createRoomSession({
+            mode: 'online',
+            room,
+            simulationVersion: 'control-only-v1',
+            inputSize: 1,
+            profile: {
+                ...profiles.action,
+                tickRate: 20,
+                baseInputDelayTicks: 0,
+                adaptiveInputDelay: false,
+                pacingPolicy: 'none',
+            },
+            availability: { mode: 'available' },
+            adapter: this.worlds[index],
+            clock: () => this.now,
+        });
     }
     connect(a, b) {
         const A = this.rooms[a],
@@ -381,4 +382,39 @@ try {
     );
 } finally {
     MESH.close();
+}
+
+// A fresh transport resume can report a newer coordinator than the retained
+// availability anchor. The certificate must not depend on that local anchor.
+const RELOAD = new PumpMesh();
+try {
+    RELOAD.start();
+    RELOAD.partition();
+    RELOAD.until(
+        (s) => s.pumpControl(),
+        () => RELOAD.sessions.every((s) => s.activePlayers.length === 2),
+        500,
+        'isolated retained branches',
+    );
+    RELOAD.disconnect(2, 3);
+    RELOAD.sessions[2].close();
+    RELOAD.worlds[2] = new ControlWorld();
+    Object.assign(RELOAD.rooms[2], { coordinatorId: 'B', epoch: 1, resumed: true });
+    RELOAD.sessions[2] = RELOAD.createSession(RELOAD.rooms[2], 2);
+    assert.equal(RELOAD.sessions[0]._availability.anchorId, 'A');
+    assert.equal(RELOAD.sessions[1]._availability.anchorId, 'A');
+    assert.equal(RELOAD.sessions[2]._availability.anchorId, 'B');
+    assert.ok(RELOAD.sessions[2]._availability.recovering);
+    RELOAD.connect(0, 2);
+    RELOAD.connect(1, 2);
+    RELOAD.until(
+        (s) => s.pumpControl(),
+        () => RELOAD.joinedThree(),
+        500,
+        'fresh replica with different local anchor certifies retained decision',
+    );
+    assert.equal(new Set(RELOAD.sessions.slice(0, 3).map((s) => s.getStateHash())).size, 1);
+    console.log('availability fresh replica with different anchor restored exact hash');
+} finally {
+    RELOAD.close();
 }
