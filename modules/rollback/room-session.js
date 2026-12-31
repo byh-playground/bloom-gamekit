@@ -2058,22 +2058,39 @@ export class RoomSession {
         }
         return true;
     }
-    advance(input = this._lastInput) {
+    /** Control-plane participation without submitting input or advancing gameplay. */
+    pumpControl() {
         if (this.closed) {
             throw new Error('room session closed');
+        }
+        this._availability?.notePump(this.clock());
+        this.poll();
+        return {
+            status: this.status,
+            tick: this.tick,
+            ...(this.failure ? { failure: this.failure } : {}),
+        };
+    }
+    advance(input = this._lastInput, { minimumActivePlayers = 1, commands } = {}) {
+        if (this.closed) {
+            throw new Error('room session closed');
+        }
+        if (minimumActivePlayers !== 1) {
+            integer(minimumActivePlayers, 'minimumActivePlayers', 1, this.membership.maxPlayers);
+        }
+        if (commands !== undefined && !Array.isArray(commands)) {
+            throw new TypeError('commands');
         }
         const SAMPLE = bytes(input);
         if (SAMPLE.length !== this.inputSize) {
             throw new RangeError('inputSize');
         }
-        this._lastInput = SAMPLE.slice();
-        if (this._availability) {
-            this._availability.lastAdvance = this.clock();
-            if (!this.activePlayers.includes(this.localPlayerId)) {
-                this._availability.recovering = true;
-                this._availability.requested = 'resume';
-            }
+        // Preserve existing held-input behavior on the unguarded/default path.
+        // A caller's stronger minimum must not retain a rejected input.
+        if (minimumActivePlayers === 1) {
+            this._lastInput = SAMPLE.slice();
         }
+        this._availability?.notePump(this.clock());
         this.poll();
         if (this.failure) {
             return {
@@ -2081,6 +2098,10 @@ export class RoomSession {
                 tick: this.tick,
                 failure: this.failure,
             };
+        }
+        // poll() can commit a different active roster in this very call.
+        if (minimumActivePlayers !== 1 && this.activePlayers.length < minimumActivePlayers) {
+            return { status: 'held', tick: this.tick };
         }
         const TR = this._transition;
         if (
@@ -2096,8 +2117,20 @@ export class RoomSession {
             };
         }
         // core 결과는 호출마다 새 객체이므로 전역 tick만 고쳐 그대로 돌려줍니다.
+        if (minimumActivePlayers !== 1) {
+            this._lastInput = SAMPLE.slice();
+        }
+        // Reserve a command batch on the checked current Core, never on the
+        // earlier membership that the control poll may have replaced.
+        const COMMAND_SUBMISSION =
+            commands?.length && this.ready && this._core.status === 'running'
+                ? this.submitInput(SAMPLE, { commands })
+                : null;
         const RESULT = this._core.advance(SAMPLE);
         RESULT.tick = this.tick;
+        if (COMMAND_SUBMISSION) {
+            RESULT.commandSubmission = COMMAND_SUBMISSION;
+        }
         return RESULT;
     }
     submitInput(input, options) {

@@ -400,3 +400,11 @@ protocol 1/2와 3의 혼용은 거절합니다. 함께 플레이할 클라이언
 복구 라운드의 참가자 전체에 대한 로컬 메시 연결이 준비되지 않으면 제안·투표를 보류합니다. 진행 중인 라운드에 속한 연결이 끊어지거나 교체되면 아직 확정되지 않은 설치 작업과 이전 연결의 활성 관측을 폐기하고 기존 재시도 간격을 적용합니다. 확정된 epoch, 참가자 명부·정족수와 체크포인트 검증 규칙은 바뀌지 않습니다. 늦게 온 이전 세대 패킷은 새 연결의 활동으로 취급하지 않습니다.
 
 검증: `node modules/rollback/tests/availability-mesh.e2e.mjs`와 `node modules/rollback/scripts/availability-browser.mjs --partial-mesh-only`. 후자는 실제 Chromium RTC 3개 페이지 중 하나를 종료·새로 열어 첫 연결에만 probe가 도착한 경우를 재현하고 나머지 연결이 연결된 뒤 공통 확정 스냅샷을 검사합니다. 실제 기기 WAN/NAT 조건은 별도 검수 대상입니다.
+
+### 게임 진행을 멈춘 채 제어 평면 유지하기
+
+게임 정책으로 일시 정지하는 동안 `roomSession.pumpControl()`을 호출하면 참여자의 Availability pump 상태, 네트워크·확정 경계 복구를 정상적으로 처리합니다. 새로운 게임 입력 capture, command 등록, `core.advance`를 호출하지 않습니다. 이미 확정한 체크포인트 설치 및 기존 입력의 복구/재생은 `poll` 계약에 따라 진행될 수 있습니다. 기존 `resumeGapMs`를 초과해 실제 펌프 공백이 발생하면 `poll`이 오래된 held input을 제거하기 위해 기존 중립 입력 release를 처리할 수 있습니다. 이것은 이전 입력을 지우는 복구 경계 처리이며 새 시뮬레이션 진행이 아닙니다. 반면 일반 `poll()`은 입력 참가자를 계속 pump하는 것으로 간주하지 않습니다. 기존 `inputIdleMs`/input grace는 `advance` 또는 `pumpControl`로 기록한 참가 pump의 경과 시간이며 실제 사용자의 입력 이벤트 간격이 아닙니다.
+
+게임이 자체 활성 참가자 하한을 쓰는 경우(예: 원래 인간 명부 기준 과반) `roomSession.advance(input, { minimumActivePlayers })`를 사용할 수 있습니다. 기준 값은 1~membership.maxPlayers의 정수이며 기본 1은 기존 동작 그대로입니다. 내부 `poll`이 같은 호출에서 명부를 바꿔도 활성 인원 확인 후에만 새 입력을 보관하고 시뮬레이션을 진행합니다. 기준 미만인 경우 `{ status: 'held', tick }`을 반환하고 새 입력을 캡처하지 않습니다. 이미 확정된 상대 경계 복구를 취소하거나 SDK의 donor/정족수 결과를 바꾸지 않습니다. 기준의 선택과 승패/일시정지 정책은 게임 소유입니다. 기준 미달 중에는 게임이 `pumpControl`을 지속하고 UI를 별도로 제어해야 합니다. 같은 입력의 one-shot 명령은 `advance(input, { minimumActivePlayers, commands })`로 함께 전달합니다. 실제 준비된 현재 Core에 명령 묶음을 예약한 경우에만 반환하는 `commandSubmission`에는 기존 InputSubmission의 예약 sequence와 전역 executeTick이 있습니다. 영수증이 없으면 명령이 수락되지 않은 것이고 소비 게임은 새 입력 또는 기존 유효시간 정책으로 처리합니다. 명령을 먼저 별도 queueCommand로 넣으면 이후 advance의 인원 게이트가 그 이전 예약을 취소하지 않습니다.
+
+검증: `node modules/rollback/tests/availability-control-pump.e2e.mjs`: 네 실제 RoomSession을 결정적 메시에서 실행하여 2+2 정지 후 3인 재가입, control-only 펌프의 입력/진행 부재, poll 내부 membership 확정으로 인원이 줄어드는 실제 경합, 재가입 후 정상 입력 실행을 검증합니다. 같은 경합에서 미수락 명령의 복구 후 실행 부재와 정상 예약 명령의 영수증 tick/sequence에서 정확히 한 번 실행도 검사합니다.

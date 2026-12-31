@@ -118,6 +118,13 @@ export class Availability {
             })),
         };
     }
+    notePump(now) {
+        this.lastAdvance = now;
+        if (!this.session.activePlayers.includes(this.session.localPlayerId)) {
+            this.recovering = true;
+            this.requested = 'resume';
+        }
+    }
     measureStep(elapsed) {
         const ALPHA = this.config.autoTransfer.stepEmaAlpha;
         this.stepMs = this.samples ? this.stepMs * (1 - ALPHA) + elapsed * ALPHA : elapsed;

@@ -508,6 +508,19 @@ export interface RoomAdvanceResult {
     status: AdvanceResult['status'] | 'joining' | 'membership' | 'catching-up' | 'suspended' | 'resynchronizing';
     tick: number;
     failure?: Readonly<SessionFailure> | RoomSessionFailure | null;
+    /** Accepted command batch receipt in global ticks, absent if not admitted. */
+    commandSubmission?: InputSubmission;
+}
+export interface RoomControlResult {
+    status: RoomSessionStatus;
+    tick: number;
+    failure?: Readonly<SessionFailure> | RoomSessionFailure | null;
+}
+export interface RoomAdvanceOptions {
+    /** Caller policy checked after control polling, before simulation advance; default 1. */
+    minimumActivePlayers?: number;
+    /** Optional batch reserved only on a ready current Core after room control polling and the minimum check. */
+    commands?: Bytes[];
 }
 export interface RoomSessionMetrics extends Partial<SessionMetrics> {
     branch?: string;
@@ -587,7 +600,9 @@ export class RoomSession {
     readonly failure: Readonly<SessionFailure> | RoomSessionFailure | null | undefined;
     readonly metrics: RoomSessionMetrics;
     poll(now?: number): void;
-    advance(input?: Bytes): RoomAdvanceResult;
+    /** Pump availability and network maintenance without capturing or executing new gameplay input. */
+    pumpControl(): RoomControlResult;
+    advance(input?: Bytes, options?: RoomAdvanceOptions): RoomAdvanceResult;
     submitInput(input: Bytes, options?: { commands?: Bytes[] }): InputSubmission;
     queueCommand(payload: Bytes): number;
     releaseInput(): void;
