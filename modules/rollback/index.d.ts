@@ -507,10 +507,8 @@ export type RoomSessionStatus =
 export interface RoomAdvanceResult {
     status: AdvanceResult['status'] | 'joining' | 'membership' | 'catching-up' | 'suspended' | 'resynchronizing';
     tick: number;
-    failure?:
-        | Readonly<SessionFailure>
-        | RoomSessionFailure
-        | null; /** Accepted command batch receipt in global ticks, absent if not admitted. */
+    failure?: Readonly<SessionFailure> | RoomSessionFailure | null;
+    /** Accepted command batch receipt in global ticks, absent if not admitted. */
     commandSubmission?: InputSubmission;
 }
 export interface RoomControlResult {
