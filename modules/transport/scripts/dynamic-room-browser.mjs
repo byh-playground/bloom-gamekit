@@ -47,9 +47,11 @@ try {
     const FIXED = await PAGE.evaluate(() => window.runFixedGroupScenario());
     assert.deepEqual(ERRORS, []);
     assert.equal(FIXED.passed, true);
+    console.log('fixed initial/reload verified');
     const FIXED_PACED = await PAGE.evaluate(() => window.runFixedGroupScenario({ paced: true }));
     assert.deepEqual(ERRORS, []);
     assert.equal(FIXED_PACED.passed, true);
+    console.log('fixed production pace verified');
     const FIXED_FAILURE = await PAGE.evaluate(() => window.runFixedGroupFailureScenario());
     assert.equal(FIXED_FAILURE.passed, true);
     let result = { passed: true, fixed: FIXED, fixedPaced: FIXED_PACED, fixedFailure: FIXED_FAILURE };

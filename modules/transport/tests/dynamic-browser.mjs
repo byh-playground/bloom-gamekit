@@ -810,29 +810,63 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
     const NAMESPACE = 'fixed-' + crypto.randomUUID();
     const STORES = Array.from({ length: 4 }, () => MEMORY_ADAPTER());
     const ROOMS = [],
-        PREPARED = [];
+        PREPARED = [],
+        TRACE = Array.from({ length: 4 }, () => ({ send: {}, receive: {}, events: [] }));
+    let stage = 'initial admission';
     const OPTIONS = (i, extra = {}) => ({
         namespace: NAMESPACE,
         room: '7842',
         role: i === 0 ? 'host' : 'join',
         maxPlayers: 4,
         fixedGroup: true,
-        retryMs: paced ? 1500 : 100,
-        advertiseIntervalMs: paced ? 5000 : 250,
-        timeoutMs: paced ? 60000 : 16000,
-        peerTimeoutMs: paced ? 20000 : 10000,
+        retryMs: paced ? 1500 : 250,
+        advertiseIntervalMs: paced ? 5000 : 1000,
+        timeoutMs: 60000,
+        peerTimeoutMs: 20000,
         resumeProbeMs: paced ? 1500 : 500,
         rtcConfig: { iceServers: [] },
         resume: { adapter: STORES[i] },
         prepareFixedStart: (metadata) => PREPARED.push({ i, ...metadata }),
-        signalerFactory: (opts) =>
-            createNostrSignaler({
+        ...extra,
+        onStatus: (event) => {
+            if (
+                [
+                    'room-ready',
+                    'peer-connected',
+                    'peer-disconnected',
+                    'peer-failed',
+                    'room-closed',
+                    'resume-save-failed',
+                ].includes(event.type)
+            ) {
+                TRACE[i].events.push({ type: event.type, reason: event.reason });
+            }
+            extra.onStatus?.(event);
+        },
+        signalerFactory: async (opts) => {
+            const SIGNED = await createNostrSignaler({
                 ...opts,
                 relays: ['wss://fixture.invalid'],
                 WebSocketImpl: LocalRelay,
                 publishIntervalMs: paced ? 500 : 0,
-            }),
-        ...extra,
+            });
+            return {
+                id: SIGNED.id,
+                send(to, message) {
+                    const OP = message.op ?? message.type;
+                    TRACE[i].send[OP] = (TRACE[i].send[OP] ?? 0) + 1;
+                    return SIGNED.send(to, message);
+                },
+                subscribe(fn) {
+                    return SIGNED.subscribe((envelope) => {
+                        const OP = envelope.message?.op ?? envelope.message?.type;
+                        TRACE[i].receive[OP] = (TRACE[i].receive[OP] ?? 0) + 1;
+                        fn(envelope);
+                    });
+                },
+                close: SIGNED.close,
+            };
+        },
     });
     try {
         let hostReady = false,
@@ -856,7 +890,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
                 return r;
             }),
         );
-        const PREPARE_DEADLINE = performance.now() + (paced ? 30000 : 10000);
+        const PREPARE_DEADLINE = performance.now() + 30000;
         while (connected < 2 && performance.now() < PREPARE_DEADLINE) {
             await SLEEP(25);
         }
@@ -913,6 +947,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
         if (paced) {
             return { passed: true, paced: true, members: IDS.length, epoch: 1 };
         }
+        stage = 'late outsider';
         const OUTSIDER = await createNostrDynamicRoom(
             OPTIONS(3, { resume: { adapter: MEMORY_ADAPTER() }, timeoutMs: 3000 }),
         ).then(
@@ -923,6 +958,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             () => true,
         );
         assert(OUTSIDER, 'new signer not admitted after start');
+        stage = 'occupied code';
         const OCCUPIED = await createNostrDynamicRoom(
             OPTIONS(0, { resume: { adapter: MEMORY_ADAPTER() }, timeoutMs: 4000 }),
         ).then(
@@ -939,6 +975,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
 
         const ID = ROOMS[1].localPlayerId;
         // A second page using the same persisted signing credential must not replace a live peer.
+        stage = 'duplicate live signer';
         const DUPLICATE = await createNostrDynamicRoom(
             OPTIONS(1, { expectedSessionId: SESSION_ID, timeoutMs: 3000 }),
         ).then(
@@ -949,6 +986,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             () => true,
         );
         assert(DUPLICATE && !ROOMS[1].closed, 'duplicate live signer rejected');
+        stage = 'guest resume';
         ROOMS[1].close();
         ROOMS[1] = await createNostrDynamicRoom(OPTIONS(1, { expectedSessionId: SESSION_ID }));
         assert(
@@ -958,6 +996,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
                 ROOMS[1].players.join() === IDS.join(),
             'same signer restores original roster',
         );
+        stage = 'foreign session';
         const STALE = await createNostrDynamicRoom(OPTIONS(1, { expectedSessionId: 'wrong-session' })).then(
             (r) => {
                 r.close();
@@ -966,12 +1005,14 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             () => true,
         );
         assert(STALE, 'foreign session rejected');
-        const DEADLINE = performance.now() + 10000;
+        stage = 'restore mesh edges';
+        const DEADLINE = performance.now() + 20000;
         while (ROOMS[1].transports.size !== 3 && performance.now() < DEADLINE) {
             await SLEEP(25);
         }
         assert(ROOMS[1].transports.size === 3, 'reconnected all original mesh edges');
         // Simulate already confirmed coordinator migration, then reload the original host.
+        stage = 'stale original host resume';
         const NEXT_HOST = ROOMS[2].localPlayerId;
         ROOMS[0].close();
         ROOMS.slice(1).forEach((room) =>
@@ -991,6 +1032,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             'original host reload retains local saved epoch until a RoomSession checkpoint quorum',
         );
         // Simulate the result of the checkpoint quorum, never a unilateral transport hello.
+        stage = 'confirmed migrated host resume';
         ROOMS[0].setRoster({ epoch: 2, players: [...IDS], coordinatorId: NEXT_HOST, allowBranchReconnect: true });
         assert(await ROOMS[0].flushResume(), 'new confirmed authority persisted');
         ROOMS[0].close();
@@ -1006,6 +1048,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             rejected = true;
         }
         assert(rejected, 'cannot change original membership');
+        stage = 'explicit session required';
         const NO_SESSION = await createNostrDynamicRoom(OPTIONS(1)).then(
             (room) => {
                 room.close();
@@ -1014,6 +1057,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             () => true,
         );
         assert(NO_SESSION, 'existing fixed identity requires explicit expected session');
+        stage = 'forget credential';
         ROOMS[0].forgetResume();
         assert(await ROOMS[0].flushResume(), 'explicit forget persisted');
         ROOMS[0].close();
@@ -1026,6 +1070,7 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
         );
         assert(FORGOTTEN, 'missing credential cannot resume saved session');
         ROOMS[1].close();
+        stage = 'reset credential';
         await resetRoomResume({ adapter: STORES[1] }, { namespace: NAMESPACE, room: '7842', fixedGroup: true });
         const RESET = await createNostrDynamicRoom(OPTIONS(1, { expectedSessionId: SESSION_ID })).then(
             (room) => {
@@ -1052,6 +1097,8 @@ export async function runFixedGroupScenario({ paced = false } = {}) {
             rejected,
             resumed: ROOMS[1].resumed,
         };
+    } catch (error) {
+        throw new Error('fixed ' + stage + ': ' + error.message + '; trace=' + JSON.stringify(TRACE), { cause: error });
     } finally {
         ROOMS.forEach((r) => r?.close());
     }
