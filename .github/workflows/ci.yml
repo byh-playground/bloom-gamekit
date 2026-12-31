@@ -91,6 +91,7 @@ jobs:
                       export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)"
                       timeout 90s node modules/rollback/scripts/availability-browser.mjs --partial-mesh-only
                       ROOM_SIMULATION_MODE=rollback timeout 90s node modules/rollback/scripts/availability-browser.mjs --partial-mesh-only
+                      timeout 180s node modules/rollback/scripts/availability-browser.mjs
                   fi
             - name: Verify scenario mount lifecycle when changed
               shell: bash
