@@ -233,7 +233,7 @@
       return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.87.0";
+  var VERSION = "0.87.1";
   var RollbackSharedProtocol = class _RollbackSharedProtocol {
     /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
     static beginPacket(type, sequence, tag = 0) {
@@ -817,12 +817,12 @@
         ...DEFAULTS,
         ...profile
       };
-      for (const [KEY, MAX] of [
+      for (const [KEY2, MAX] of [
         ["inputSafetyMarginMs", 1e3],
         ["inputJitterMultiplier", 8]
       ]) {
-        if (!Number.isFinite(P[KEY]) || P[KEY] < 0 || P[KEY] > MAX) {
-          throw new RangeError(KEY);
+        if (!Number.isFinite(P[KEY2]) || P[KEY2] < 0 || P[KEY2] > MAX) {
+          throw new RangeError(KEY2);
         }
       }
       if (!["configured", "network"].includes(P.inputScheduling)) {
@@ -2220,8 +2220,8 @@
       this._send(peer, W.finish());
     }
     _sendClock(peer, now, replyTo) {
-      const ID2 = this._nextSequence();
-      const W = BEGIN_PACKET(TYPE.CLOCK, ID2, this._wireTag);
+      const ID = this._nextSequence();
+      const W = BEGIN_PACKET(TYPE.CLOCK, ID, this._wireTag);
       W.u32(this.tick);
       W.i32(this.confirmedTick);
       W.i32(this._through[peer.index]);
@@ -2230,7 +2230,7 @@
       const DATA = W.finish();
       if (this._send(peer, DATA)) {
         if (replyTo === void 0) {
-          peer.pendingPings.set(ID2, now);
+          peer.pendingPings.set(ID, now);
           peer.lastSent = now;
         }
         while (peer.pendingPings.size > 32) {
@@ -3164,17 +3164,17 @@
           throw new Error("resume input suffix shape");
         }
         for (let p = 0; p < this.players.length; p++) {
-          const ID2 = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK);
-          if (INCOMING?.playerId !== ID2 || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID2 === this.localPlayerId) || KNOWN && !FRAME_EQUAL(KNOWN, INCOMING)) {
+          const ID = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK);
+          if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !FRAME_EQUAL(KNOWN, INCOMING)) {
             throw new Error("resume input conflicts with retained agreement");
           }
           for (const COMMAND of INCOMING.commands) {
-            SEQUENCES.set(ID2, Math.max(SEQUENCES.get(ID2), COMMAND.sequence));
+            SEQUENCES.set(ID, Math.max(SEQUENCES.get(ID), COMMAND.sequence));
           }
         }
       }
-      for (const ID2 of this.players) {
-        if (bootstrap.commandSequences?.[ID2] !== SEQUENCES.get(ID2)) {
+      for (const ID of this.players) {
+        if (bootstrap.commandSequences?.[ID] !== SEQUENCES.get(ID)) {
           throw new Error("resume command sequence conflicts with retained agreement");
         }
       }
@@ -3714,8 +3714,8 @@
           inputs: INPUTS
         };
       });
-      for (const [ID2, SEQUENCE] of SEQUENCES) {
-        if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID2]) {
+      for (const [ID, SEQUENCE] of SEQUENCES) {
+        if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID]) {
           throw new Error("bootstrap command sequence boundary mismatch");
         }
       }
@@ -4258,8 +4258,8 @@
         stepEmaAlpha: 0.1,
         ...value.autoTransfer
       });
-      for (const KEY of ["heartbeatMs", "silenceMs", "inputGraceMs", "resumeGapMs", "roundTimeoutMs", "retryMs"]) {
-        INTEGER(CONFIG[KEY], KEY, 1);
+      for (const KEY2 of ["heartbeatMs", "silenceMs", "inputGraceMs", "resumeGapMs", "roundTimeoutMs", "retryMs"]) {
+        INTEGER(CONFIG[KEY2], KEY2, 1);
       }
       if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
         throw new RangeError("availability grace must cover two heartbeats");
@@ -4267,10 +4267,10 @@
       if (typeof CONFIG.autoTransfer.enabled !== "boolean") {
         throw new TypeError("autoTransfer enabled");
       }
-      for (const [KEY, N] of Object.entries(CONFIG.autoTransfer)) {
-        if (KEY !== "enabled") {
-          if (!Number.isFinite(N) || N < 0 || ["intervalMs", "minTenureMs", "minSamples"].includes(KEY) && (!Number.isSafeInteger(N) || N < 1)) {
-            throw new RangeError("autoTransfer " + KEY);
+      for (const [KEY2, N] of Object.entries(CONFIG.autoTransfer)) {
+        if (KEY2 !== "enabled") {
+          if (!Number.isFinite(N) || N < 0 || ["intervalMs", "minTenureMs", "minSamples"].includes(KEY2) && (!Number.isSafeInteger(N) || N < 1)) {
+            throw new RangeError("autoTransfer " + KEY2);
           }
         }
       }
@@ -4393,14 +4393,14 @@
         [S.localPlayerId, this.summary(now)],
         ...[...this.peers].map(([id, p]) => [id, p.value])
       ]);
-      for (const ID2 of S.players) {
-        const STATE = !LIVE.includes(ID2) ? "unresponsive" : SUMMARIES.get(ID2)?.recovering ? "resynchronizing" : !SUMMARIES.get(ID2)?.eligible || !S.activePlayers.includes(ID2) ? "suspended" : "active";
-        if (this.states.get(ID2) !== STATE) {
-          this.states.set(ID2, STATE);
+      for (const ID of S.players) {
+        const STATE = !LIVE.includes(ID) ? "unresponsive" : SUMMARIES.get(ID)?.recovering ? "resynchronizing" : !SUMMARIES.get(ID)?.eligible || !S.activePlayers.includes(ID) ? "suspended" : "active";
+        if (this.states.get(ID) !== STATE) {
+          this.states.set(ID, STATE);
           S._event("participant-state", {
-            peerId: ID2,
+            peerId: ID,
             state: STATE,
-            deadlineMs: (this.peers.get(ID2)?.at ?? now) + this.config.silenceMs
+            deadlineMs: (this.peers.get(ID)?.at ?? now) + this.config.silenceMs
           });
         }
       }
@@ -4501,7 +4501,7 @@
         votes = [...round.votes];
       }
       const GROUPS = /* @__PURE__ */ new Map();
-      for (const [ID2, V2] of votes) {
+      for (const [ID, V2] of votes) {
         let byHash = GROUPS.get(V2.tick);
         if (!byHash) {
           byHash = /* @__PURE__ */ new Map();
@@ -4512,7 +4512,7 @@
           ids = [];
           byHash.set(V2.hash, ids);
         }
-        ids.push(ID2);
+        ids.push(ID);
       }
       let majority;
       for (const BY_HASH of GROUPS.values()) {
@@ -4954,10 +4954,10 @@
           throw new TypeError("Plain records required");
         }
         result = {};
-        for (const KEY of this.#keysOf(value)) {
-          this.#normalize(KEY, depth + 1, seen, budget);
-          Object.defineProperty(result, KEY, {
-            value: this.#normalize(value[KEY], depth + 1, seen, budget),
+        for (const KEY2 of this.#keysOf(value)) {
+          this.#normalize(KEY2, depth + 1, seen, budget);
+          Object.defineProperty(result, KEY2, {
+            value: this.#normalize(value[KEY2], depth + 1, seen, budget),
             enumerable: true,
             writable: true,
             configurable: true
@@ -5140,9 +5140,9 @@
             byte(6);
             const KEYS = OWNER.#keysOf(v);
             length(KEYS.length);
-            for (const KEY of KEYS) {
-              write(KEY, depth + 1);
-              write(v[KEY], depth + 1);
+            for (const KEY2 of KEYS) {
+              write(KEY2, depth + 1);
+              write(v[KEY2], depth + 1);
             }
           }
           SEEN.delete(v);
@@ -5305,21 +5305,21 @@
           const OBJ = {};
           let previous;
           for (let i = 0; i < N; i++) {
-            const KEY = read(depth + 1);
-            if (typeof KEY !== "string" || i && KEY <= previous) {
+            const KEY2 = read(depth + 1);
+            if (typeof KEY2 !== "string" || i && KEY2 <= previous) {
               throw new TypeError("Noncanonical record key");
             }
-            if (KEY === "__proto__") {
-              Object.defineProperty(OBJ, KEY, {
+            if (KEY2 === "__proto__") {
+              Object.defineProperty(OBJ, KEY2, {
                 value: read(depth + 1),
                 enumerable: true,
                 writable: true,
                 configurable: true
               });
             } else {
-              OBJ[KEY] = read(depth + 1);
+              OBJ[KEY2] = read(depth + 1);
             }
-            previous = KEY;
+            previous = KEY2;
           }
           return OBJ;
         };
@@ -5576,8 +5576,8 @@
             });
           }
         });
-        for (const [ID2, TRANSPORT] of room.transports) {
-          this._attach(ID2, TRANSPORT);
+        for (const [ID, TRANSPORT] of room.transports) {
+          this._attach(ID, TRANSPORT);
         }
       }
     }
@@ -5840,11 +5840,11 @@
       if (!SEQUENCES || Object.keys(SEQUENCES).length !== players.length || players.some((id) => !Object.hasOwn(SEQUENCES, id))) {
         throw new Error("room command sequence roster");
       }
-      for (const ID2 of players) {
-        INTEGER(SEQUENCES[ID2], "room command sequence");
+      for (const ID of players) {
+        INTEGER(SEQUENCES[ID], "room command sequence");
       }
-      for (const ID2 of bootstrap.players) {
-        if (SEQUENCES[ID2] !== bootstrap.commandSequences[ID2]) {
+      for (const ID of bootstrap.players) {
+        if (SEQUENCES[ID] !== bootstrap.commandSequences[ID]) {
           throw new Error("room command sequence baseline");
         }
       }
@@ -5925,8 +5925,8 @@
         });
       }
       this.profile = this._core.profile;
-      for (const [ID2, LINK] of this._links) {
-        this._attachCore(ID2, LINK);
+      for (const [ID, LINK] of this._links) {
+        this._attachCore(ID, LINK);
       }
       for (const PAYLOAD of this._pendingBeforeJoin.splice(0)) {
         this._core.queueCommand(PAYLOAD);
@@ -6187,8 +6187,8 @@
       }
     }
     _broadcast(ids, op, detail = {}) {
-      for (const ID2 of ids) {
-        this._send(ID2, op, detail);
+      for (const ID of ids) {
+        this._send(ID, op, detail);
       }
     }
     _flush() {
@@ -6210,8 +6210,8 @@
         throw new Error("membership coordinator busy");
       }
       if (left.includes(this.localPlayerId)) {
-        for (const ID2 of this._admissionQueue.keys()) {
-          this._send(ID2, "reject", {
+        for (const ID of this._admissionQueue.keys()) {
+          this._send(ID, "reject", {
             reason: "coordinator-changing"
           });
         }
@@ -6238,8 +6238,8 @@
         resumingId,
         coordinatorId: PLAYERS.includes(this.coordinatorId) ? this.coordinatorId : PLAYERS[0]
       };
-      for (const ID2 of joined) {
-        this._send(ID2, "welcome", {
+      for (const ID of joined) {
+        this._send(ID, "welcome", {
           epoch: this.epoch,
           players: [...this.players]
         });
@@ -6250,8 +6250,8 @@
         if (this.closed || this.failure || this._transition !== TR) {
           return;
         }
-        for (const [ID2, TRANSPORT] of this.room?.transports ?? []) {
-          this._attach(ID2, TRANSPORT);
+        for (const [ID, TRANSPORT] of this.room?.transports ?? []) {
+          this._attach(ID, TRANSPORT);
         }
         this._broadcast(
           TR.participants.filter((id) => id !== this.localPlayerId),
@@ -6318,8 +6318,8 @@
         if (this.closed || this.failure || this._transition !== TR) {
           return;
         }
-        for (const [ID2, TRANSPORT] of this.room?.transports ?? []) {
-          this._attach(ID2, TRANSPORT);
+        for (const [ID, TRANSPORT] of this.room?.transports ?? []) {
+          this._attach(ID, TRANSPORT);
         }
         if (this._core?.resimulating) {
           this._core.poll();
@@ -6498,9 +6498,9 @@
           const BOOTSTRAP = TR.proposal.joined.length ? this._exportBootstrap({
             tick: TR.target - this.baseTick
           }) : null;
-          for (const ID2 of TR.participants) {
-            if (TR.proposal.joined.includes(ID2)) {
-              this._send(ID2, "bootstrap", {
+          for (const ID of TR.participants) {
+            if (TR.proposal.joined.includes(ID)) {
+              this._send(ID, "bootstrap", {
                 epoch: m.epoch,
                 baseTick: this.baseTick,
                 bootstrap: BOOTSTRAP,
@@ -6508,7 +6508,7 @@
               });
               this._stats.bootstrapBytes += BOOTSTRAP.checkpoint.bytes.length;
             } else {
-              this._send(ID2, "install", {
+              this._send(ID, "install", {
                 epoch: m.epoch,
                 tick: TR.target
               });
@@ -6809,10 +6809,10 @@
         this.players.map((id) => [id, COMMAND_SEQUENCES?.[id] ?? 0])
       );
       if (this._availability) {
-        for (const ID2 of this._availability.peers.keys()) {
-          if (!this.players.includes(ID2)) {
-            this._availability.peers.delete(ID2);
-            this._availability.states.delete(ID2);
+        for (const ID of this._availability.peers.keys()) {
+          if (!this.players.includes(ID)) {
+            this._availability.peers.delete(ID);
+            this._availability.states.delete(ID);
           }
         }
       }
@@ -6824,13 +6824,13 @@
       this._interruptedAt = null;
       this._stats.transitions++;
       this._retireAfter = this.clock() + this.membership.transitionTimeoutMs;
-      for (const ID2 of tr.proposal.left) {
-        if (ID2 !== this.localPlayerId) {
-          this._retirePeers.set(ID2, this._retireAfter);
+      for (const ID of tr.proposal.left) {
+        if (ID !== this.localPlayerId) {
+          this._retirePeers.set(ID, this._retireAfter);
         }
       }
-      for (const ID2 of this.players) {
-        this._retirePeers.delete(ID2);
+      for (const ID of this.players) {
+        this._retirePeers.delete(ID);
       }
       this.room?.setRoster({
         epoch: this.epoch,
@@ -6931,19 +6931,19 @@
           return;
         }
         if (this._core && !this._transition && !this._availability?.round && this.coordinatorId === this.localPlayerId && this.activePlayers.length === this.players.length) {
-          for (const [ID2, REQUESTED_AT] of this._admissionQueue) {
-            const LINK = this._links.get(ID2);
+          for (const [ID, REQUESTED_AT] of this._admissionQueue) {
+            const LINK = this._links.get(ID);
             if (!LINK || now - REQUESTED_AT >= this.membership.transitionTimeoutMs) {
               if (LINK) {
-                this._send(ID2, "reject", {
+                this._send(ID, "reject", {
                   reason: "admission-expired"
                 });
               }
-              this._admissionQueue.delete(ID2);
+              this._admissionQueue.delete(ID);
               continue;
             }
-            this._admissionQueue.delete(ID2);
-            this._proposal([ID2], [], "join");
+            this._admissionQueue.delete(ID);
+            this._proposal([ID], [], "join");
             break;
           }
         }
@@ -6975,9 +6975,9 @@
         if (TR?.availability) {
           this._pulseMembershipPreparation(TR);
         }
-        for (const [ID2, LINK] of this._links) {
+        for (const [ID, LINK] of this._links) {
           if (LINK.incoming && now - LINK.incoming.startedAt >= this.membership.transitionTimeoutMs) {
-            throw new Error("room transfer timeout: " + ID2);
+            throw new Error("room transfer timeout: " + ID);
           }
         }
         for (const LINK of this._links.values()) {
@@ -7003,21 +7003,21 @@
           }
         }
         this._flush();
-        for (const [ID2, DEADLINE] of this._retirePeers) {
-          const LINK = this._links.get(ID2);
+        for (const [ID, DEADLINE] of this._retirePeers) {
+          const LINK = this._links.get(ID);
           if (LINK && LINK.transport.state !== "closed" && LINK.transport.state !== "failed" && now < DEADLINE) {
             continue;
           }
           LINK?.unsubscribe?.();
           LINK?.detachCore?.();
-          this._links.delete(ID2);
-          this.room?.disconnect?.(ID2);
-          this._retirePeers.delete(ID2);
+          this._links.delete(ID);
+          this.room?.disconnect?.(ID);
+          this._retirePeers.delete(ID);
         }
         if (TR && !TR.availability && TR.commitSent && TR.applied && TR.committed.size === TR.participants.length - 1 && this._linksDrained()) {
-          for (const ID2 of TR.proposal.left) {
-            if (ID2 !== this.localPlayerId) {
-              this._send(ID2, "retire", {
+          for (const ID of TR.proposal.left) {
+            if (ID !== this.localPlayerId) {
+              this._send(ID, "retire", {
                 epoch: TR.proposal.epoch
               });
             }
@@ -7530,388 +7530,6 @@
     }
   };
   var PACKET_WRITER2 = new Writer2();
-  var WebRTCTransport = class {
-    constructor({ inputChannel, controlChannel, highWaterMark = 262144, lowWaterMark = 65536 } = {}) {
-      if (!controlChannel || typeof controlChannel.send !== "function") {
-        throw new TypeError("controlChannel");
-      }
-      INTEGER2(highWaterMark, "highWaterMark", CHUNK_SIZE2, 16 * 1024 * 1024);
-      INTEGER2(lowWaterMark, "lowWaterMark", 0, highWaterMark);
-      this.inputChannel = inputChannel ?? controlChannel;
-      this.controlChannel = controlChannel;
-      this.highWaterMark = highWaterMark;
-      this.listeners = /* @__PURE__ */ new Set();
-      this.statusListeners = /* @__PURE__ */ new Set();
-      this.closed = false;
-      this.connectionState = "connected";
-      this._lastStatus = null;
-      this.channels = [.../* @__PURE__ */ new Set([this.inputChannel, this.controlChannel])];
-      this._onMessage = async (event) => {
-        if (this.closed) {
-          return;
-        }
-        let data = event.data;
-        if (typeof Blob !== "undefined" && data instanceof Blob) {
-          if (data.size > CHUNK_SIZE2) {
-            return;
-          }
-          data = await data.arrayBuffer();
-        }
-        if (this.closed) {
-          return;
-        }
-        try {
-          const B = BYTES2(data);
-          if (B.length > CHUNK_SIZE2) {
-            return;
-          }
-          for (const LISTENER of this.listeners) {
-            LISTENER(B.slice());
-          }
-        } catch {
-        }
-      };
-      for (const CHANNEL of this.channels) {
-        CHANNEL.binaryType = "arraybuffer";
-        CHANNEL.bufferedAmountLowThreshold = lowWaterMark;
-        CHANNEL.addEventListener("message", this._onMessage);
-        CHANNEL.addEventListener("open", this._onStatus = this._onStatus ?? (() => this._notifyStatus()));
-        CHANNEL.addEventListener("close", this._onStatus);
-        CHANNEL.addEventListener(
-          "error",
-          this._onChannelError = this._onChannelError ?? (() => {
-            this.connectionState = "failed";
-            this._notifyStatus();
-          })
-        );
-      }
-    }
-    get state() {
-      if (this.closed || this.connectionState === "closed" || this.channels.some((c) => c.readyState === "closed" || c.readyState === "closing")) {
-        return "closed";
-      }
-      if (this.connectionState === "failed") {
-        return "failed";
-      }
-      if (this.connectionState === "disconnected") {
-        return "interrupted";
-      }
-      return this.channels.every((c) => c.readyState === "open") ? "open" : "connecting";
-    }
-    _notifyStatus() {
-      const STATE = this.state;
-      if (STATE === this._lastStatus) {
-        return;
-      }
-      this._lastStatus = STATE;
-      for (const LISTENER of this.statusListeners) {
-        try {
-          LISTENER(STATE);
-        } catch {
-        }
-      }
-    }
-    setConnectionState(state) {
-      this.connectionState = state;
-      this._notifyStatus();
-    }
-    subscribeStatus(listener) {
-      if (typeof listener !== "function") {
-        throw new TypeError("status subscriber");
-      }
-      this.statusListeners.add(listener);
-      return () => this.statusListeners.delete(listener);
-    }
-    get bufferedAmount() {
-      return this.channels.reduce((n, c) => n + c.bufferedAmount, 0);
-    }
-    send(data) {
-      const B = BYTES2(data);
-      if (B.length > CHUNK_SIZE2) {
-        throw new RangeError("DataChannel chunk size");
-      }
-      const TYPE_LOCAL = B.length >= HEADER2 ? B[5] : 0;
-      const CHANNEL = TYPE_LOCAL === TYPE2.INPUT || TYPE_LOCAL === TYPE2.CLOCK ? this.inputChannel : this.controlChannel;
-      if (this.closed || CHANNEL.readyState !== "open" || this.bufferedAmount + B.length > this.highWaterMark) {
-        return false;
-      }
-      try {
-        CHANNEL.send(B);
-        return true;
-      } catch (error) {
-        if (error.name === "OperationError" || error.name === "InvalidStateError") {
-          return false;
-        }
-        throw error;
-      }
-    }
-    subscribe(handler) {
-      if (this.closed || typeof handler !== "function") {
-        throw new TypeError("transport subscriber");
-      }
-      this.listeners.add(handler);
-      return () => this.listeners.delete(handler);
-    }
-    close() {
-      if (this.closed) {
-        return;
-      }
-      this.closed = true;
-      this._notifyStatus();
-      for (const CHANNEL of this.channels) {
-        CHANNEL.removeEventListener("message", this._onMessage);
-        CHANNEL.removeEventListener("open", this._onStatus);
-        CHANNEL.removeEventListener("close", this._onStatus);
-        CHANNEL.removeEventListener("error", this._onChannelError);
-        CHANNEL.close();
-      }
-      this.listeners.clear();
-      this.statusListeners.clear();
-    }
-  };
-  var DEFAULT_ICE = Object.freeze([
-    {
-      urls: "stun:stun.l.google.com:19302"
-    }
-  ]);
-  function createWebRTCPeer(...args) {
-    return new WebRTCPeer().open(...args);
-  }
-  var WebRTCPeer = class {
-    #signaler;
-    #remoteId;
-    #onStatus;
-    #signal;
-    #pc;
-    #inputChannel;
-    #controlChannel;
-    #transport;
-    #unsubscribe;
-    #timer;
-    #disposed;
-    #settled;
-    #earlyIce;
-    #iceBatch;
-    #iceTimer;
-    #resolve;
-    #reject;
-    #result;
-    open({
-      initiator = false,
-      signaler,
-      remoteId,
-      rtcConfig = {
-        iceServers: DEFAULT_ICE
-      },
-      timeoutMs = 2e4,
-      RTCPeerConnectionImpl: rTCPeerConnectionImpl = globalThis.RTCPeerConnection,
-      onStatus = () => {
-      },
-      signal
-    } = {}) {
-      this.#signaler = signaler;
-      this.#remoteId = remoteId;
-      this.#onStatus = onStatus;
-      this.#signal = signal;
-      if (this.#signal?.aborted) {
-        return Promise.reject(new Error("connection aborted"));
-      }
-      if (typeof rTCPeerConnectionImpl !== "function" || typeof this.#signaler?.send !== "function" || typeof this.#signaler.subscribe !== "function" || !this.#remoteId) {
-        return Promise.reject(new TypeError("WebRTC and Signaler capabilities required"));
-      }
-      try {
-        INTEGER2(timeoutMs, "timeoutMs", 1, 12e4);
-        this.#pc = new rTCPeerConnectionImpl(rtcConfig);
-      } catch (error) {
-        return Promise.reject(error);
-      }
-      this.#disposed = false;
-      this.#settled = false;
-      let chain = Promise.resolve();
-      this.#earlyIce = [];
-      this.#iceBatch = [];
-      this.#result = new Promise((yes, no) => {
-        this.#resolve = yes;
-        this.#reject = no;
-      });
-      this.#signal?.addEventListener("abort", this.#close, {
-        once: true
-      });
-      this.#pc.addEventListener("datachannel", (event) => this.#channel(event.channel));
-      this.#pc.addEventListener("icecandidate", (event) => {
-        if (this.#disposed) {
-          return;
-        }
-        if (event.candidate) {
-          if (this.#iceBatch.length >= 128) {
-            this.#fail(new RangeError("ICE candidate batch capacity"));
-            return;
-          }
-          this.#iceBatch.push(event.candidate.toJSON());
-          clearTimeout(this.#iceTimer);
-          this.#iceTimer = setTimeout(this.#flushCandidates, 100);
-        } else {
-          this.#flushCandidates();
-        }
-      });
-      this.#pc.addEventListener("connectionstatechange", () => {
-        this.#transport?.setConnectionState(this.#pc.connectionState);
-        this.#status({
-          type: "connection-state",
-          state: this.#pc.connectionState
-        });
-        if (this.#pc.connectionState === "failed") {
-          this.#fail(new Error("P2P connection failed; no automatic TURN fallback"));
-        }
-      });
-      this.#unsubscribe = this.#signaler.subscribe((event) => {
-        if (this.#disposed || event.from !== this.#remoteId || event.to !== this.#signaler.id && event.to !== "*") {
-          return;
-        }
-        const MESSAGE = event.message;
-        chain = chain.then(async () => {
-          if (this.#disposed) {
-            return;
-          }
-          if (MESSAGE?.type === "offer" && !initiator && !this.#pc.remoteDescription) {
-            await this.#pc.setRemoteDescription(MESSAGE.description);
-            await this.#flushIce();
-            await this.#pc.setLocalDescription(await this.#pc.createAnswer());
-            await this.#send({
-              type: "answer",
-              description: this.#pc.localDescription.toJSON()
-            });
-          } else if (MESSAGE?.type === "answer" && initiator && !this.#pc.remoteDescription) {
-            await this.#pc.setRemoteDescription(MESSAGE.description);
-            await this.#flushIce();
-          } else if (MESSAGE?.type === "ice") {
-            const CANDIDATES = MESSAGE.candidates ?? (MESSAGE.candidate ? [MESSAGE.candidate] : []);
-            if (!Array.isArray(CANDIDATES) || CANDIDATES.length > 128) {
-              throw new RangeError("ICE candidate batch");
-            }
-            for (const CANDIDATE of CANDIDATES) {
-              if (this.#pc.remoteDescription) {
-                await this.#pc.addIceCandidate(CANDIDATE);
-              } else if (this.#earlyIce.length < 128) {
-                this.#earlyIce.push(CANDIDATE);
-              } else {
-                throw new RangeError("ICE queue capacity");
-              }
-            }
-          } else if (MESSAGE?.type === "bye") {
-            this.#close();
-          }
-        }).catch(this.#fail);
-      });
-      this.#timer = setTimeout(
-        () => this.#fail(new Error("P2P connection timeout")),
-        INTEGER2(timeoutMs, "timeoutMs", 1, 12e4)
-      );
-      if (initiator) {
-        this.#channel(
-          this.#pc.createDataChannel("inputs", {
-            ordered: false,
-            maxRetransmits: 0
-          })
-        );
-        this.#channel(
-          this.#pc.createDataChannel("control", {
-            ordered: true
-          })
-        );
-        chain = chain.then(async () => {
-          await this.#pc.setLocalDescription(await this.#pc.createOffer());
-          await this.#send({
-            type: "offer",
-            description: this.#pc.localDescription.toJSON()
-          });
-        }).catch(this.#fail);
-      }
-      return this.#result;
-    }
-    #status(value) {
-      try {
-        (0, this.#onStatus)(value);
-      } catch {
-      }
-    }
-    #close = () => {
-      if (this.#disposed) {
-        return;
-      }
-      this.#disposed = true;
-      clearTimeout(this.#timer);
-      clearTimeout(this.#iceTimer);
-      this.#unsubscribe?.();
-      this.#signal?.removeEventListener("abort", this.#close);
-      this.#transport?.close();
-      this.#pc.close();
-      if (!this.#settled) {
-        this.#settled = true;
-        this.#reject(new Error("WebRTC connection closed"));
-      }
-    };
-    #fail = (error) => {
-      this.#status({
-        type: "connection-error",
-        error
-      });
-      if (!this.#settled) {
-        this.#settled = true;
-        this.#reject(error);
-      }
-      this.#close();
-    };
-    #send(message) {
-      return Promise.resolve(this.#signaler.send(this.#remoteId, message));
-    }
-    #maybeReady = () => {
-      if (this.#disposed || this.#settled || this.#inputChannel?.readyState !== "open" || this.#controlChannel?.readyState !== "open") {
-        return;
-      }
-      clearTimeout(this.#timer);
-      this.#settled = true;
-      this.#transport = new WebRTCTransport({
-        inputChannel: this.#inputChannel,
-        controlChannel: this.#controlChannel
-      });
-      this.#status({
-        type: "connected"
-      });
-      this.#resolve({
-        transport: this.#transport,
-        peerConnection: this.#pc,
-        close: this.#close
-      });
-    };
-    #channel(value) {
-      if (value.label === "inputs" && !this.#inputChannel) {
-        this.#inputChannel = value;
-      } else if (value.label === "control" && !this.#controlChannel) {
-        this.#controlChannel = value;
-      } else {
-        value.close();
-        return;
-      }
-      value.addEventListener("open", this.#maybeReady);
-      this.#maybeReady();
-    }
-    #flushCandidates = () => {
-      clearTimeout(this.#iceTimer);
-      if (this.#disposed || !this.#iceBatch.length) {
-        return;
-      }
-      this.#send({
-        type: "ice",
-        candidates: this.#iceBatch.splice(0)
-      }).catch(this.#fail);
-    };
-    async #flushIce() {
-      while (this.#earlyIce.length) {
-        await this.#pc.addIceCandidate(this.#earlyIce.shift());
-      }
-    }
-  };
   var NostrCrypto = class _NostrCrypto {
     static nostrMod(nostrValue, nostrModulus = NOSTR_FIELD) {
       const NOSTR_REMAINDER = nostrValue % nostrModulus;
@@ -8917,6 +8535,1530 @@
       return () => this.#nostrListeners.delete(nostrHandler);
     };
   };
+  var WebRTCTransport = class {
+    constructor({ inputChannel, controlChannel, highWaterMark = 262144, lowWaterMark = 65536 } = {}) {
+      if (!controlChannel || typeof controlChannel.send !== "function") {
+        throw new TypeError("controlChannel");
+      }
+      INTEGER2(highWaterMark, "highWaterMark", CHUNK_SIZE2, 16 * 1024 * 1024);
+      INTEGER2(lowWaterMark, "lowWaterMark", 0, highWaterMark);
+      this.inputChannel = inputChannel ?? controlChannel;
+      this.controlChannel = controlChannel;
+      this.highWaterMark = highWaterMark;
+      this.listeners = /* @__PURE__ */ new Set();
+      this.statusListeners = /* @__PURE__ */ new Set();
+      this.closed = false;
+      this.connectionState = "connected";
+      this._lastStatus = null;
+      this.channels = [.../* @__PURE__ */ new Set([this.inputChannel, this.controlChannel])];
+      this._onMessage = async (event) => {
+        if (this.closed) {
+          return;
+        }
+        let data = event.data;
+        if (typeof Blob !== "undefined" && data instanceof Blob) {
+          if (data.size > CHUNK_SIZE2) {
+            return;
+          }
+          data = await data.arrayBuffer();
+        }
+        if (this.closed) {
+          return;
+        }
+        try {
+          const B = BYTES2(data);
+          if (B.length > CHUNK_SIZE2) {
+            return;
+          }
+          for (const LISTENER of this.listeners) {
+            LISTENER(B.slice());
+          }
+        } catch {
+        }
+      };
+      for (const CHANNEL of this.channels) {
+        CHANNEL.binaryType = "arraybuffer";
+        CHANNEL.bufferedAmountLowThreshold = lowWaterMark;
+        CHANNEL.addEventListener("message", this._onMessage);
+        CHANNEL.addEventListener("open", this._onStatus = this._onStatus ?? (() => this._notifyStatus()));
+        CHANNEL.addEventListener("close", this._onStatus);
+        CHANNEL.addEventListener(
+          "error",
+          this._onChannelError = this._onChannelError ?? (() => {
+            this.connectionState = "failed";
+            this._notifyStatus();
+          })
+        );
+      }
+    }
+    get state() {
+      if (this.closed || this.connectionState === "closed" || this.channels.some((c) => c.readyState === "closed" || c.readyState === "closing")) {
+        return "closed";
+      }
+      if (this.connectionState === "failed") {
+        return "failed";
+      }
+      if (this.connectionState === "disconnected") {
+        return "interrupted";
+      }
+      return this.channels.every((c) => c.readyState === "open") ? "open" : "connecting";
+    }
+    _notifyStatus() {
+      const STATE = this.state;
+      if (STATE === this._lastStatus) {
+        return;
+      }
+      this._lastStatus = STATE;
+      for (const LISTENER of this.statusListeners) {
+        try {
+          LISTENER(STATE);
+        } catch {
+        }
+      }
+    }
+    setConnectionState(state) {
+      this.connectionState = state;
+      this._notifyStatus();
+    }
+    subscribeStatus(listener) {
+      if (typeof listener !== "function") {
+        throw new TypeError("status subscriber");
+      }
+      this.statusListeners.add(listener);
+      return () => this.statusListeners.delete(listener);
+    }
+    get bufferedAmount() {
+      return this.channels.reduce((n, c) => n + c.bufferedAmount, 0);
+    }
+    send(data) {
+      const B = BYTES2(data);
+      if (B.length > CHUNK_SIZE2) {
+        throw new RangeError("DataChannel chunk size");
+      }
+      const TYPE_LOCAL = B.length >= HEADER2 ? B[5] : 0;
+      const CHANNEL = TYPE_LOCAL === TYPE2.INPUT || TYPE_LOCAL === TYPE2.CLOCK ? this.inputChannel : this.controlChannel;
+      if (this.closed || CHANNEL.readyState !== "open" || this.bufferedAmount + B.length > this.highWaterMark) {
+        return false;
+      }
+      try {
+        CHANNEL.send(B);
+        return true;
+      } catch (error) {
+        if (error.name === "OperationError" || error.name === "InvalidStateError") {
+          return false;
+        }
+        throw error;
+      }
+    }
+    subscribe(handler) {
+      if (this.closed || typeof handler !== "function") {
+        throw new TypeError("transport subscriber");
+      }
+      this.listeners.add(handler);
+      return () => this.listeners.delete(handler);
+    }
+    close() {
+      if (this.closed) {
+        return;
+      }
+      this.closed = true;
+      this._notifyStatus();
+      for (const CHANNEL of this.channels) {
+        CHANNEL.removeEventListener("message", this._onMessage);
+        CHANNEL.removeEventListener("open", this._onStatus);
+        CHANNEL.removeEventListener("close", this._onStatus);
+        CHANNEL.removeEventListener("error", this._onChannelError);
+        CHANNEL.close();
+      }
+      this.listeners.clear();
+      this.statusListeners.clear();
+    }
+  };
+  var DEFAULT_ICE = Object.freeze([
+    {
+      urls: "stun:stun.l.google.com:19302"
+    }
+  ]);
+  function createWebRTCPeer(...args) {
+    return new WebRTCPeer().open(...args);
+  }
+  var WebRTCPeer = class {
+    #signaler;
+    #remoteId;
+    #onStatus;
+    #signal;
+    #pc;
+    #inputChannel;
+    #controlChannel;
+    #transport;
+    #unsubscribe;
+    #timer;
+    #disposed;
+    #settled;
+    #earlyIce;
+    #iceBatch;
+    #iceTimer;
+    #resolve;
+    #reject;
+    #result;
+    open({
+      initiator = false,
+      signaler,
+      remoteId,
+      rtcConfig = {
+        iceServers: DEFAULT_ICE
+      },
+      timeoutMs = 2e4,
+      RTCPeerConnectionImpl: rTCPeerConnectionImpl = globalThis.RTCPeerConnection,
+      onStatus = () => {
+      },
+      signal
+    } = {}) {
+      this.#signaler = signaler;
+      this.#remoteId = remoteId;
+      this.#onStatus = onStatus;
+      this.#signal = signal;
+      if (this.#signal?.aborted) {
+        return Promise.reject(new Error("connection aborted"));
+      }
+      if (typeof rTCPeerConnectionImpl !== "function" || typeof this.#signaler?.send !== "function" || typeof this.#signaler.subscribe !== "function" || !this.#remoteId) {
+        return Promise.reject(new TypeError("WebRTC and Signaler capabilities required"));
+      }
+      try {
+        INTEGER2(timeoutMs, "timeoutMs", 1, 12e4);
+        this.#pc = new rTCPeerConnectionImpl(rtcConfig);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      this.#disposed = false;
+      this.#settled = false;
+      let chain = Promise.resolve();
+      this.#earlyIce = [];
+      this.#iceBatch = [];
+      this.#result = new Promise((yes, no) => {
+        this.#resolve = yes;
+        this.#reject = no;
+      });
+      this.#signal?.addEventListener("abort", this.#close, {
+        once: true
+      });
+      this.#pc.addEventListener("datachannel", (event) => this.#channel(event.channel));
+      this.#pc.addEventListener("icecandidate", (event) => {
+        if (this.#disposed) {
+          return;
+        }
+        if (event.candidate) {
+          if (this.#iceBatch.length >= 128) {
+            this.#fail(new RangeError("ICE candidate batch capacity"));
+            return;
+          }
+          this.#iceBatch.push(event.candidate.toJSON());
+          clearTimeout(this.#iceTimer);
+          this.#iceTimer = setTimeout(this.#flushCandidates, 100);
+        } else {
+          this.#flushCandidates();
+        }
+      });
+      this.#pc.addEventListener("connectionstatechange", () => {
+        this.#transport?.setConnectionState(this.#pc.connectionState);
+        this.#status({
+          type: "connection-state",
+          state: this.#pc.connectionState
+        });
+        if (this.#pc.connectionState === "failed") {
+          this.#fail(new Error("P2P connection failed; no automatic TURN fallback"));
+        }
+      });
+      this.#unsubscribe = this.#signaler.subscribe((event) => {
+        if (this.#disposed || event.from !== this.#remoteId || event.to !== this.#signaler.id && event.to !== "*") {
+          return;
+        }
+        const MESSAGE = event.message;
+        chain = chain.then(async () => {
+          if (this.#disposed) {
+            return;
+          }
+          if (MESSAGE?.type === "offer" && !initiator && !this.#pc.remoteDescription) {
+            await this.#pc.setRemoteDescription(MESSAGE.description);
+            await this.#flushIce();
+            await this.#pc.setLocalDescription(await this.#pc.createAnswer());
+            await this.#send({
+              type: "answer",
+              description: this.#pc.localDescription.toJSON()
+            });
+          } else if (MESSAGE?.type === "answer" && initiator && !this.#pc.remoteDescription) {
+            await this.#pc.setRemoteDescription(MESSAGE.description);
+            await this.#flushIce();
+          } else if (MESSAGE?.type === "ice") {
+            const CANDIDATES = MESSAGE.candidates ?? (MESSAGE.candidate ? [MESSAGE.candidate] : []);
+            if (!Array.isArray(CANDIDATES) || CANDIDATES.length > 128) {
+              throw new RangeError("ICE candidate batch");
+            }
+            for (const CANDIDATE of CANDIDATES) {
+              if (this.#pc.remoteDescription) {
+                await this.#pc.addIceCandidate(CANDIDATE);
+              } else if (this.#earlyIce.length < 128) {
+                this.#earlyIce.push(CANDIDATE);
+              } else {
+                throw new RangeError("ICE queue capacity");
+              }
+            }
+          } else if (MESSAGE?.type === "bye") {
+            this.#close();
+          }
+        }).catch(this.#fail);
+      });
+      this.#timer = setTimeout(
+        () => this.#fail(new Error("P2P connection timeout")),
+        INTEGER2(timeoutMs, "timeoutMs", 1, 12e4)
+      );
+      if (initiator) {
+        this.#channel(
+          this.#pc.createDataChannel("inputs", {
+            ordered: false,
+            maxRetransmits: 0
+          })
+        );
+        this.#channel(
+          this.#pc.createDataChannel("control", {
+            ordered: true
+          })
+        );
+        chain = chain.then(async () => {
+          await this.#pc.setLocalDescription(await this.#pc.createOffer());
+          await this.#send({
+            type: "offer",
+            description: this.#pc.localDescription.toJSON()
+          });
+        }).catch(this.#fail);
+      }
+      return this.#result;
+    }
+    #status(value) {
+      try {
+        (0, this.#onStatus)(value);
+      } catch {
+      }
+    }
+    #close = () => {
+      if (this.#disposed) {
+        return;
+      }
+      this.#disposed = true;
+      clearTimeout(this.#timer);
+      clearTimeout(this.#iceTimer);
+      this.#unsubscribe?.();
+      this.#signal?.removeEventListener("abort", this.#close);
+      this.#transport?.close();
+      this.#pc.close();
+      if (!this.#settled) {
+        this.#settled = true;
+        this.#reject(new Error("WebRTC connection closed"));
+      }
+    };
+    #fail = (error) => {
+      this.#status({
+        type: "connection-error",
+        error
+      });
+      if (!this.#settled) {
+        this.#settled = true;
+        this.#reject(error);
+      }
+      this.#close();
+    };
+    #send(message) {
+      return Promise.resolve(this.#signaler.send(this.#remoteId, message));
+    }
+    #maybeReady = () => {
+      if (this.#disposed || this.#settled || this.#inputChannel?.readyState !== "open" || this.#controlChannel?.readyState !== "open") {
+        return;
+      }
+      clearTimeout(this.#timer);
+      this.#settled = true;
+      this.#transport = new WebRTCTransport({
+        inputChannel: this.#inputChannel,
+        controlChannel: this.#controlChannel
+      });
+      this.#status({
+        type: "connected"
+      });
+      this.#resolve({
+        transport: this.#transport,
+        peerConnection: this.#pc,
+        close: this.#close
+      });
+    };
+    #channel(value) {
+      if (value.label === "inputs" && !this.#inputChannel) {
+        this.#inputChannel = value;
+      } else if (value.label === "control" && !this.#controlChannel) {
+        this.#controlChannel = value;
+      } else {
+        value.close();
+        return;
+      }
+      value.addEventListener("open", this.#maybeReady);
+      this.#maybeReady();
+    }
+    #flushCandidates = () => {
+      clearTimeout(this.#iceTimer);
+      if (this.#disposed || !this.#iceBatch.length) {
+        return;
+      }
+      this.#send({
+        type: "ice",
+        candidates: this.#iceBatch.splice(0)
+      }).catch(this.#fail);
+    };
+    async #flushIce() {
+      while (this.#earlyIce.length) {
+        await this.#pc.addIceCandidate(this.#earlyIce.shift());
+      }
+    }
+  };
+  var STAR_HEADER = 24;
+  var STAR_PAYLOAD = CHUNK_SIZE2 - STAR_HEADER;
+  var STAR_MAGIC = 827544658;
+  function createStarTransports(...args) {
+    return new StarTransports().open(...args);
+  }
+  var StarTransports = class {
+    #players;
+    #hostPlayerId;
+    #physicalTransports;
+    #onError;
+    #maxQueuedBytes;
+    #local;
+    #isHost;
+    #tag;
+    #listeners;
+    #statusListeners;
+    #queues;
+    #assemblies;
+    #completed;
+    #unsubs;
+    #stats;
+    #closed;
+    #pumping;
+    #timer;
+    #transports;
+    open({
+      players,
+      localPlayerId,
+      hostPlayerId,
+      sessionId,
+      externalHost = false,
+      physicalTransports,
+      onError = () => {
+      },
+      maxQueuedBytes = 5 * 1024 * 1024
+    } = {}) {
+      const OWNER = this;
+      this.#players = players;
+      this.#hostPlayerId = hostPlayerId;
+      this.#physicalTransports = physicalTransports;
+      this.#onError = onError;
+      this.#maxQueuedBytes = maxQueuedBytes;
+      if (!Array.isArray(this.#players) || this.#players.length < 2 || this.#players.length > 8 || new Set(this.#players).size !== this.#players.length || typeof externalHost !== "boolean" || !this.#players.includes(localPlayerId) && !(externalHost && localPlayerId === this.#hostPlayerId) || typeof sessionId !== "string" || !(this.#physicalTransports instanceof Map) || typeof this.#onError !== "function") {
+        throw new TypeError("star transport configuration");
+      }
+      if (externalHost) {
+        if (this.#players.includes(this.#hostPlayerId) || typeof this.#hostPlayerId !== "string" || !this.#hostPlayerId) {
+          throw new TypeError("external host must not be a player");
+        }
+      } else if (!this.#players.includes(this.#hostPlayerId)) {
+        throw new TypeError("star host must be a player");
+      }
+      INTEGER2(this.#maxQueuedBytes, "star queue budget", CHUNK_SIZE2 * 2, 64 * 1024 * 1024);
+      this.#local = this.#players.indexOf(localPlayerId);
+      const HOST = this.#players.indexOf(this.#hostPlayerId);
+      this.#isHost = this.#local === HOST;
+      const REQUIRED = this.#isHost ? this.#players.filter((id) => id !== localPlayerId) : [this.#hostPlayerId];
+      if (REQUIRED.some(
+        (id) => !this.#physicalTransports.get(id)?.subscribe || !this.#physicalTransports.get(id)?.send
+      )) {
+        throw new TypeError("missing star physical transport");
+      }
+      this.#tag = HASH_BYTES2(new TextEncoder().encode(sessionId));
+      this.#listeners = /* @__PURE__ */ new Map();
+      this.#statusListeners = /* @__PURE__ */ new Map();
+      this.#queues = new Map(REQUIRED.map((id) => [id, []]));
+      this.#assemblies = /* @__PURE__ */ new Map();
+      this.#completed = /* @__PURE__ */ new Map();
+      this.#unsubs = [];
+      this.#stats = {
+        sentFrames: 0,
+        forwardedFrames: 0,
+        rejectedFrames: 0,
+        queuedBytes: 0,
+        queuedFrames: 0,
+        assemblyBytes: 0
+      };
+      this.#closed = false;
+      let sequence = 0;
+      this.#pumping = false;
+      this.#timer = setInterval(this.#pump, 16);
+      this.#timer.unref?.();
+      this.#transports = /* @__PURE__ */ new Map();
+      for (const REMOTE of externalHost && this.#isHost ? [] : this.#players.filter((id) => id !== localPlayerId)) {
+        this.#listeners.set(REMOTE, /* @__PURE__ */ new Set());
+        this.#statusListeners.set(REMOTE, /* @__PURE__ */ new Set());
+        const PHYSICAL = this.#isHost ? REMOTE : this.#hostPlayerId;
+        this.#transports.set(REMOTE, {
+          get state() {
+            return OWNER.#closed ? "closed" : OWNER.#physicalTransports.get(PHYSICAL).state ?? "open";
+          },
+          send(data) {
+            if (OWNER.#closed) {
+              return false;
+            }
+            const PAYLOAD = BYTES2(data);
+            if (!PAYLOAD.length || PAYLOAD.length > CHUNK_SIZE2) {
+              throw new RangeError("star packet size");
+            }
+            sequence = sequence + 1 >>> 0 || 1;
+            const ID = sequence, FRAMES = [];
+            const LANE = PAYLOAD.length > 5 && [TYPE2.INPUT, TYPE2.CLOCK].includes(PAYLOAD[5]) ? PAYLOAD[5] : 1;
+            for (let offset = 0; offset < PAYLOAD.length; offset += STAR_PAYLOAD) {
+              const LENGTH = Math.min(STAR_PAYLOAD, PAYLOAD.length - offset), B = new Uint8Array(STAR_HEADER + LENGTH), V = new DataView(B.buffer);
+              V.setUint32(0, STAR_MAGIC, true);
+              B[4] = 1;
+              B[5] = LANE;
+              B[6] = OWNER.#local;
+              B[7] = OWNER.#players.indexOf(REMOTE);
+              V.setUint32(8, OWNER.#tag, true);
+              V.setUint32(12, ID, true);
+              V.setUint16(16, PAYLOAD.length, true);
+              V.setUint16(18, offset, true);
+              V.setUint16(20, LENGTH, true);
+              B.set(PAYLOAD.subarray(offset, offset + LENGTH), STAR_HEADER);
+              FRAMES.push(B);
+            }
+            return OWNER.#enqueue(PHYSICAL, FRAMES, false);
+          },
+          subscribe(fn) {
+            if (OWNER.#closed || typeof fn !== "function") {
+              throw new TypeError("star subscriber");
+            }
+            const SET = OWNER.#listeners.get(REMOTE);
+            SET.add(fn);
+            return () => SET.delete(fn);
+          },
+          subscribeStatus(fn) {
+            if (OWNER.#closed || typeof fn !== "function") {
+              throw new TypeError("star status subscriber");
+            }
+            const SET = OWNER.#statusListeners.get(REMOTE);
+            SET.add(fn);
+            return () => SET.delete(fn);
+          },
+          close() {
+            OWNER.#listeners.get(REMOTE)?.clear();
+            OWNER.#statusListeners.get(REMOTE)?.clear();
+          }
+        });
+      }
+      try {
+        for (const ID of REQUIRED) {
+          const RAW = this.#physicalTransports.get(ID);
+          this.#unsubs.push(RAW.subscribe((data) => this.#receive(ID, data)));
+          if (RAW.subscribeStatus) {
+            this.#unsubs.push(
+              RAW.subscribeStatus((state) => {
+                for (const [REMOTE, SET] of this.#statusListeners) {
+                  if (!this.#isHost || REMOTE === ID) {
+                    for (const FN of SET) {
+                      try {
+                        FN(state);
+                      } catch {
+                      }
+                    }
+                  }
+                }
+              })
+            );
+          }
+        }
+      } catch (error) {
+        this.#close();
+        throw error;
+      }
+      return {
+        transports: this.#transports,
+        close: this.#close,
+        get metrics() {
+          return {
+            ...OWNER.#stats
+          };
+        }
+      };
+    }
+    #reject() {
+      this.#stats.rejectedFrames++;
+    }
+    #close = () => {
+      if (this.#closed) {
+        return;
+      }
+      this.#closed = true;
+      clearInterval(this.#timer);
+      for (const REMOVE of this.#unsubs.splice(0)) {
+        REMOVE();
+      }
+      this.#queues.forEach((q) => q.length = 0);
+      this.#assemblies.clear();
+      this.#completed.clear();
+      this.#stats.queuedBytes = 0;
+      this.#stats.queuedFrames = 0;
+      this.#stats.assemblyBytes = 0;
+      for (const SET of this.#statusListeners.values()) {
+        for (const FN of SET) {
+          try {
+            FN("closed");
+          } catch {
+          }
+        }
+      }
+      this.#listeners.clear();
+      this.#statusListeners.clear();
+    };
+    #fail(message) {
+      if (this.#closed) {
+        return;
+      }
+      this.#close();
+      try {
+        (0, this.#onError)(new Error(message));
+      } catch {
+      }
+    }
+    #pump = () => {
+      if (this.#closed || this.#pumping) {
+        return;
+      }
+      this.#pumping = true;
+      try {
+        const NOW = NOW_MS2();
+        for (const [ID, Q] of this.#queues) {
+          let work = 0;
+          while (Q.length && work++ < 128 && !this.#closed) {
+            if (NOW - Q[0].at > 1e4) {
+              this.#fail("star forwarding backpressure timeout");
+              break;
+            }
+            if (this.#physicalTransports.get(ID).send(Q[0].bytes) === false) {
+              break;
+            }
+            this.#stats.queuedBytes -= Q.shift().bytes.length;
+            this.#stats.queuedFrames--;
+            this.#stats.sentFrames++;
+          }
+        }
+        for (const [KEY2, A] of this.#assemblies) {
+          if (NOW - A.at > 2e3) {
+            this.#assemblies.delete(KEY2);
+            this.#stats.assemblyBytes -= A.total;
+          }
+        }
+      } catch (error) {
+        this.#fail("star forwarding failed: " + error.message);
+      } finally {
+        this.#pumping = false;
+      }
+    };
+    #enqueue(id, frames, forwarded) {
+      const SIZE = frames.reduce((n, b) => n + b.length, 0), Q = this.#queues.get(id);
+      if (this.#closed || !Q || this.#physicalTransports.get(id).state && this.#physicalTransports.get(id).state !== "open") {
+        return false;
+      }
+      if (this.#stats.queuedBytes + SIZE > this.#maxQueuedBytes || this.#stats.queuedFrames + frames.length > 4096) {
+        if (forwarded) {
+          this.#fail("star forwarding queue capacity");
+        }
+        return false;
+      }
+      const AT2 = NOW_MS2();
+      for (const B of frames) {
+        Q.push({
+          bytes: B.slice(),
+          at: AT2
+        });
+      }
+      this.#stats.queuedBytes += SIZE;
+      this.#stats.queuedFrames += frames.length;
+      if (forwarded) {
+        this.#stats.forwardedFrames += frames.length;
+      }
+      this.#pump();
+      return !this.#closed;
+    }
+    #deliver(from, id, payload, lane) {
+      const ACTUAL_LANE = payload.length > 5 && [TYPE2.INPUT, TYPE2.CLOCK].includes(payload[5]) ? payload[5] : 1;
+      if (ACTUAL_LANE !== lane) {
+        this.#reject();
+        return;
+      }
+      let seen = this.#completed.get(from);
+      if (!seen) {
+        this.#completed.set(from, seen = /* @__PURE__ */ new Set());
+      }
+      if (seen.has(id)) {
+        return;
+      }
+      seen.add(id);
+      if (seen.size > 256) {
+        seen.delete(seen.values().next().value);
+      }
+      const TARGET = this.#listeners.get(this.#players[from]);
+      if (TARGET?.size) {
+        for (const FN of TARGET) {
+          FN(payload.slice());
+        }
+      }
+    }
+    #receive(physicalId, data) {
+      if (this.#closed) {
+        return;
+      }
+      let b;
+      try {
+        b = BYTES2(data);
+      } catch {
+        this.#reject();
+        return;
+      }
+      if (b.length < STAR_HEADER || b.length > CHUNK_SIZE2) {
+        this.#reject();
+        return;
+      }
+      const V = new DataView(b.buffer, b.byteOffset, b.byteLength), FROM = b[6], TO = b[7], LANE = b[5];
+      const ID = V.getUint32(12, true), TOTAL = V.getUint16(16, true), OFFSET = V.getUint16(18, true), LENGTH = V.getUint16(20, true);
+      if (V.getUint32(0, true) !== STAR_MAGIC || b[4] !== 1 || V.getUint32(8, true) !== this.#tag || V.getUint16(22, true) !== 0 || ![1, TYPE2.INPUT, TYPE2.CLOCK].includes(LANE) || FROM >= this.#players.length || TO >= this.#players.length || FROM === TO || FROM === this.#local || !ID || !TOTAL || TOTAL > CHUNK_SIZE2 || ![0, STAR_PAYLOAD].includes(OFFSET) || OFFSET >= TOTAL || LENGTH !== Math.min(STAR_PAYLOAD, TOTAL - OFFSET) || b.length !== STAR_HEADER + LENGTH || (this.#isHost ? this.#players[FROM] !== physicalId : physicalId !== this.#hostPlayerId || TO !== this.#local)) {
+        this.#reject();
+        return;
+      }
+      if (TO !== this.#local) {
+        if (!this.#isHost || !this.#enqueue(this.#players[TO], [b], true)) {
+          if (!this.#closed) {
+            this.#fail("star destination is not available");
+          }
+        }
+        return;
+      }
+      if (this.#completed.get(FROM)?.has(ID)) {
+        return;
+      }
+      if (TOTAL <= STAR_PAYLOAD) {
+        this.#deliver(FROM, ID, b.slice(STAR_HEADER), LANE);
+        return;
+      }
+      const KEY2 = FROM + ":" + ID;
+      let a = this.#assemblies.get(KEY2);
+      if (!a) {
+        if (this.#assemblies.size >= 32 || this.#stats.assemblyBytes + TOTAL > 512 * 1024) {
+          this.#reject();
+          return;
+        }
+        a = {
+          total: TOTAL,
+          lane: LANE,
+          bytes: new Uint8Array(TOTAL),
+          seen: /* @__PURE__ */ new Set(),
+          at: NOW_MS2()
+        };
+        this.#assemblies.set(KEY2, a);
+        this.#stats.assemblyBytes += TOTAL;
+      }
+      if (a.total !== TOTAL || a.lane !== LANE) {
+        this.#reject();
+        return;
+      }
+      if (a.seen.has(OFFSET)) {
+        for (let i = 0; i < LENGTH; i++) {
+          if (a.bytes[OFFSET + i] !== b[STAR_HEADER + i]) {
+            this.#reject();
+            return;
+          }
+        }
+        return;
+      }
+      a.bytes.set(b.subarray(STAR_HEADER), OFFSET);
+      a.seen.add(OFFSET);
+      if (a.seen.size === 2) {
+        this.#assemblies.delete(KEY2);
+        this.#stats.assemblyBytes -= TOTAL;
+        this.#deliver(FROM, ID, a.bytes, LANE);
+      }
+    }
+  };
+  var GroupRoom = class {
+    static groupRoomId(value) {
+      return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+    }
+  };
+  async function createNostrGroupRoom(...args) {
+    return new NostrGroupRoom().open(...args);
+  }
+  var NostrGroupRoom = class {
+    #role;
+    #room;
+    #playerCount;
+    #topology;
+    #rtcConfig;
+    #timeoutMs;
+    #onStatus;
+    #signal;
+    #peerFactory;
+    #peerController;
+    #signalController;
+    #startedAt;
+    #signaler;
+    async open({
+      role,
+      room,
+      playerCount = 2,
+      topology = "mesh",
+      namespace = "rollback-netcode",
+      relays,
+      rtcConfig,
+      timeoutMs = 6e4,
+      onStatus = () => {
+      },
+      signal,
+      signalerFactory = createNostrSignaler,
+      peerFactory = createWebRTCPeer
+    } = {}) {
+      this.#role = role;
+      this.#room = room;
+      this.#playerCount = playerCount;
+      this.#topology = topology;
+      this.#rtcConfig = rtcConfig;
+      this.#timeoutMs = timeoutMs;
+      this.#onStatus = onStatus;
+      this.#signal = signal;
+      this.#peerFactory = peerFactory;
+      if (!["host", "join"].includes(this.#role) || !["mesh", "star"].includes(this.#topology)) {
+        throw new TypeError("group room role/topology");
+      }
+      INTEGER2(this.#playerCount, "playerCount", 2, 8);
+      INTEGER2(this.#timeoutMs, "timeoutMs", 1, 12e4);
+      if (typeof namespace !== "string" || !namespace.trim() || new TextEncoder().encode(namespace + ":group-v1").length > 128) {
+        throw new TypeError("group namespace");
+      }
+      if ([this.#onStatus, signalerFactory, this.#peerFactory].some((fn) => typeof fn !== "function")) {
+        throw new TypeError("group room capability");
+      }
+      if (this.#signal?.aborted) {
+        throw new Error("group room aborted");
+      }
+      if (!this.#room && this.#role === "host") {
+        this.#room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 1e4).padStart(4, "0");
+      }
+      if (!/^\d{4}$/.test(this.#room ?? "")) {
+        throw new TypeError("four-digit room");
+      }
+      this.#peerController = new AbortController();
+      this.#signalController = new AbortController();
+      this.#startedAt = NOW_MS2();
+      this.#signal?.addEventListener("abort", this.#earlyAbort, {
+        once: true
+      });
+      try {
+        this.#signaler = await signalerFactory({
+          room: this.#room,
+          namespace: namespace + ":group-v1",
+          relays,
+          signal: this.#signalController.signal,
+          timeoutMs: Math.min(this.#timeoutMs, 1e4),
+          onStatus: this.#onStatus,
+          maxVerificationsPerSecond: Math.max(16, this.#playerCount * 4),
+          verificationBurst: this.#playerCount * 4
+        });
+        if (!GroupRoom.groupRoomId(this.#signaler?.id) || typeof this.#signaler.send !== "function" || typeof this.#signaler.subscribe !== "function" || typeof this.#signaler.close !== "function") {
+          throw new TypeError("group signaler capability");
+        }
+        if (this.#signal?.aborted || this.#signalController.signal.aborted) {
+          throw new Error("group room aborted");
+        }
+      } catch (error) {
+        this.#earlyAbort();
+        this.#signaler?.close?.();
+        this.#signal?.removeEventListener("abort", this.#earlyAbort);
+        throw error;
+      }
+      this.#signal?.removeEventListener("abort", this.#earlyAbort);
+      return new Promise(
+        (resolve, reject) => new GroupHandshake().open(
+          resolve,
+          reject,
+          this.#role,
+          this.#room,
+          this.#playerCount,
+          this.#topology,
+          this.#rtcConfig,
+          this.#timeoutMs,
+          this.#onStatus,
+          this.#signal,
+          this.#peerFactory,
+          this.#random,
+          this.#peerController,
+          this.#signalController,
+          this.#startedAt,
+          this.#signaler
+        )
+      );
+    }
+    #random = () => [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, "0")).join("");
+    #earlyAbort = () => {
+      this.#peerController.abort();
+      this.#signalController.abort();
+    };
+  };
+  var GroupHandshake = class {
+    #resolve;
+    #reject;
+    #role;
+    #room;
+    #playerCount;
+    #topology;
+    #rtcConfig;
+    #timeoutMs;
+    #onStatus;
+    #signal;
+    #peerFactory;
+    #peerController;
+    #signalController;
+    #signaler;
+    #self;
+    #members;
+    #departed;
+    #acks;
+    #ready;
+    #starts;
+    #peers;
+    #subscribers;
+    #backlog;
+    #controlPending;
+    #removers;
+    #host;
+    #sessionId;
+    #roster;
+    #rosterKey;
+    #phase;
+    #disposed;
+    #settled;
+    #connecting;
+    #localReady;
+    #unsubscribe;
+    #interval;
+    #collisionTimer;
+    #deadline;
+    #router;
+    #backlogBytes;
+    #startPublished;
+    open(resolve, reject, role, room, playerCount, topology, rtcConfig, timeoutMs, onStatus, signal, peerFactory, random, peerController, signalController, startedAt, signaler) {
+      this.#resolve = resolve;
+      this.#reject = reject;
+      this.#role = role;
+      this.#room = room;
+      this.#playerCount = playerCount;
+      this.#topology = topology;
+      this.#rtcConfig = rtcConfig;
+      this.#timeoutMs = timeoutMs;
+      this.#onStatus = onStatus;
+      this.#signal = signal;
+      this.#peerFactory = peerFactory;
+      this.#peerController = peerController;
+      this.#signalController = signalController;
+      this.#signaler = signaler;
+      this.#self = this.#signaler.id;
+      this.#members = /* @__PURE__ */ new Set([this.#self]);
+      this.#departed = /* @__PURE__ */ new Set();
+      this.#acks = /* @__PURE__ */ new Set([this.#self]);
+      this.#ready = /* @__PURE__ */ new Set();
+      this.#starts = /* @__PURE__ */ new Set([this.#self]);
+      this.#peers = /* @__PURE__ */ new Map();
+      this.#subscribers = /* @__PURE__ */ new Map();
+      this.#backlog = /* @__PURE__ */ new Map();
+      this.#controlPending = /* @__PURE__ */ new Map();
+      this.#removers = [];
+      this.#host = this.#role === "host" ? this.#self : null;
+      this.#sessionId = this.#role === "host" ? random() : null;
+      this.#roster = null;
+      this.#rosterKey = "";
+      this.#phase = this.#role === "host" ? "checking" : "discovering";
+      this.#disposed = false;
+      this.#settled = false;
+      this.#connecting = false;
+      this.#localReady = false;
+      this.#backlogBytes = 0;
+      this.#startPublished = false;
+      this.#signal?.addEventListener("abort", this.#abort, {
+        once: true
+      });
+      if (this.#signal?.aborted) {
+        this.#abort();
+        return;
+      }
+      this.#unsubscribe = this.#signaler.subscribe(this.#receive);
+      if (this.#disposed) {
+        this.#unsubscribe?.();
+        return;
+      }
+      const REMAINING = this.#timeoutMs - (NOW_MS2() - startedAt);
+      if (REMAINING <= 0) {
+        this.#fail(new Error("group room timeout"));
+        return;
+      }
+      this.#deadline = setTimeout(() => this.#fail(new Error("group room timeout: " + this.#phase)), REMAINING);
+      this.#interval = setInterval(() => {
+        if (this.#disposed) {
+          return;
+        }
+        if (this.#role === "host") {
+          if (this.#phase === "collecting") {
+            this.#advertise();
+          } else if (this.#phase === "roster") {
+            this.#publishRoster();
+          } else if (this.#phase === "connecting") {
+            this.#send("*", "connect", {
+              rosterKey: this.#rosterKey
+            });
+          } else if (this.#phase === "starting") {
+            this.#send("*", "start", {
+              rosterKey: this.#rosterKey
+            }).then(() => {
+              this.#startPublished = true;
+              this.#hostProgress();
+            });
+          }
+        } else if (!this.#host) {
+          this.#send("*", "discover");
+        } else if (!this.#roster) {
+          this.#send(this.#host, "join");
+        } else if (!this.#connecting) {
+          this.#send(this.#host, "ack", {
+            rosterKey: this.#rosterKey
+          });
+        } else if (this.#localReady) {
+          this.#send(this.#host, "ready", {
+            rosterKey: this.#rosterKey
+          });
+        }
+      }, 1e3);
+      this.#status("room");
+      if (this.#disposed) {
+        return;
+      }
+      if (this.#role === "host") {
+        this.#collisionTimer = setTimeout(() => {
+          if (!this.#disposed) {
+            this.#phase = "collecting";
+            this.#advertise();
+          }
+        }, 1200);
+      } else {
+        this.#send("*", "discover");
+      }
+    }
+    #status(type, detail = {}) {
+      try {
+        (0, this.#onStatus)({
+          type,
+          room: this.#room,
+          role: this.#role,
+          playerCount: this.#playerCount,
+          topology: this.#topology,
+          phase: this.#phase,
+          ...detail
+        });
+      } catch {
+      }
+    }
+    #message(op, extra = {}) {
+      return {
+        type: "group",
+        version: 1,
+        protocol: PROTOCOL_VERSION2,
+        op,
+        host: this.#host,
+        sessionId: this.#sessionId,
+        playerCount: this.#playerCount,
+        topology: this.#topology,
+        ...extra
+      };
+    }
+    #dispose(reason, notify = true) {
+      if (this.#disposed) {
+        return;
+      }
+      this.#disposed = true;
+      clearInterval(this.#interval);
+      clearTimeout(this.#collisionTimer);
+      clearTimeout(this.#deadline);
+      this.#unsubscribe?.();
+      this.#signal?.removeEventListener("abort", this.#abort);
+      this.#peerController.abort();
+      this.#removers.splice(0).forEach((fn) => fn());
+      this.#router?.close();
+      this.#peers.forEach((p) => p.close());
+      this.#peers.clear();
+      this.#subscribers.clear();
+      this.#backlog.clear();
+      this.#backlogBytes = 0;
+      const FINISH = () => {
+        this.#signalController.abort();
+        this.#signaler.close();
+      };
+      if (notify && this.#host && this.#sessionId) {
+        const GRACE = setTimeout(FINISH, 1500);
+        GRACE.unref?.();
+        Promise.resolve().then(
+          () => this.#signaler.send(
+            this.#role === "host" ? "*" : this.#host,
+            this.#message("leave", {
+              reason
+            })
+          )
+        ).catch(() => {
+        }).finally(() => {
+          clearTimeout(GRACE);
+          FINISH();
+        });
+      } else {
+        FINISH();
+      }
+    }
+    #fail = (error, notify = true) => {
+      if (this.#disposed) {
+        return;
+      }
+      const VALUE = error instanceof Error ? error : new Error(String(error));
+      const FORMER = this.#phase;
+      this.#phase = "failed";
+      this.#dispose(VALUE.message, notify);
+      this.#status("group-failed", {
+        reason: VALUE.message,
+        previousPhase: FORMER
+      });
+      if (!this.#settled) {
+        this.#settled = true;
+        (0, this.#reject)(VALUE);
+      }
+    };
+    #abort = () => {
+      this.#fail(new Error("group room aborted"));
+    };
+    #send(to, op, extra = {}) {
+      if (this.#disposed) {
+        return Promise.resolve();
+      }
+      const KEY2 = to + ":" + op;
+      if (this.#controlPending.has(KEY2)) {
+        return this.#controlPending.get(KEY2);
+      }
+      if (this.#controlPending.size >= 32) {
+        return Promise.resolve();
+      }
+      const PENDING = Promise.resolve().then(() => {
+        if (!this.#disposed) {
+          return this.#signaler.send(to, this.#message(op, extra));
+        }
+      }).catch((error) => {
+        this.#fail(error);
+      }).finally(() => this.#controlPending.delete(KEY2));
+      this.#controlPending.set(KEY2, PENDING);
+      return PENDING;
+    }
+    #close = () => {
+      if (this.#disposed) {
+        return;
+      }
+      const PENDING = !this.#settled;
+      this.#phase = "closed";
+      this.#dispose("room closed");
+      this.#status("group-closed");
+      if (PENDING) {
+        this.#settled = true;
+        (0, this.#reject)(new Error("group room closed"));
+      }
+    };
+    #finish = () => {
+      const OWNER = this;
+      if (this.#disposed || this.#settled || !this.#localReady) {
+        return;
+      }
+      this.#settled = true;
+      this.#phase = "running";
+      clearTimeout(this.#deadline);
+      clearInterval(this.#interval);
+      const PHYSICAL = new Map([...this.#peers].map(([id, peer]) => [id, peer.transport]));
+      this.#status("group-started", {
+        players: [...this.#roster],
+        localPlayerId: this.#self
+      });
+      if (this.#disposed) {
+        (0, this.#reject)(new Error("group room closed by observer"));
+        return;
+      }
+      (0, this.#resolve)({
+        room: this.#room,
+        sessionId: this.#sessionId,
+        playerCount: this.#playerCount,
+        topology: this.#topology,
+        players: Object.freeze([...this.#roster]),
+        localPlayerId: this.#self,
+        authorityPlayerId: this.#host,
+        hostPlayerId: this.#host,
+        transports: new Map(this.#router?.transports ?? PHYSICAL),
+        peerConnections: new Map([...this.#peers].map(([id, peer]) => [id, peer.peerConnection])),
+        get closed() {
+          return OWNER.#disposed;
+        },
+        get metrics() {
+          return OWNER.#router?.metrics ?? null;
+        },
+        close: this.#close
+      });
+    };
+    // Membership after the start barrier belongs to the session. Closing one
+    // mesh edge must not tear down unrelated peers during host transfer.
+    #runningMesh() {
+      return this.#phase === "running" && this.#topology === "mesh" && this.#playerCount > 2;
+    }
+    #hostProgress() {
+      if (this.#disposed || this.#role !== "host" || !this.#roster) {
+        return;
+      }
+      if (this.#phase === "roster" && this.#acks.size === this.#playerCount) {
+        this.#phase = "connecting";
+        this.#connect();
+        this.#send("*", "connect", {
+          rosterKey: this.#rosterKey
+        });
+      }
+      if (this.#phase === "connecting" && this.#ready.size === this.#playerCount) {
+        this.#phase = "starting";
+        this.#send("*", "start", {
+          rosterKey: this.#rosterKey
+        }).then(() => {
+          this.#startPublished = true;
+          this.#hostProgress();
+        });
+      }
+      if (this.#phase === "starting" && this.#startPublished && this.#starts.size === this.#playerCount) {
+        this.#finish();
+      }
+    }
+    #wantedPeers() {
+      return this.#roster.filter(
+        (id) => id !== this.#self && (this.#topology === "mesh" || this.#self === this.#host || id === this.#host)
+      );
+    }
+    #scopedSignaler = (remote) => {
+      const OWNER = this;
+      return {
+        id: this.#self,
+        send(to, payload) {
+          if (OWNER.#disposed || to !== remote) {
+            return Promise.reject(new Error("group peer scope"));
+          }
+          return OWNER.#signaler.send(to, {
+            ...payload,
+            groupSession: OWNER.#sessionId
+          });
+        },
+        subscribe(fn) {
+          const SET = OWNER.#subscribers.get(remote) ?? /* @__PURE__ */ new Set();
+          OWNER.#subscribers.set(remote, SET);
+          SET.add(fn);
+          const QUEUED = OWNER.#backlog.get(remote) ?? [];
+          OWNER.#backlog.delete(remote);
+          for (const ITEM of QUEUED) {
+            OWNER.#backlogBytes -= ITEM.size;
+            if (!OWNER.#disposed) {
+              fn(ITEM.envelope);
+            }
+          }
+          return () => SET.delete(fn);
+        },
+        close() {
+        }
+      };
+    };
+    #connect() {
+      if (this.#disposed || this.#connecting || !this.#roster) {
+        return;
+      }
+      this.#connecting = true;
+      this.#phase = "connecting";
+      this.#status("group-connecting", {
+        players: [...this.#roster]
+      });
+      if (this.#disposed) {
+        return;
+      }
+      Promise.all(
+        this.#wantedPeers().map(
+          (remote) => Promise.resolve().then(() => {
+            if (this.#disposed) {
+              throw new Error("group room closed");
+            }
+            return (0, this.#peerFactory)({
+              initiator: COMPARE_IDS2(this.#self, remote) > 0,
+              signaler: this.#scopedSignaler(remote),
+              remoteId: remote,
+              rtcConfig: this.#rtcConfig,
+              timeoutMs: Math.min(this.#timeoutMs, 3e4),
+              onStatus: (event) => this.#status("group-peer", {
+                peerId: remote,
+                event
+              }),
+              signal: this.#peerController.signal
+            });
+          }).then((peer) => {
+            if (this.#disposed) {
+              peer.close();
+              return;
+            }
+            if (!peer?.transport?.send || !peer.transport.subscribe || typeof peer.close !== "function") {
+              throw new TypeError("group peer capability");
+            }
+            this.#peers.set(remote, peer);
+            if (peer.transport.subscribeStatus) {
+              this.#removers.push(
+                peer.transport.subscribeStatus((state) => {
+                  if (!this.#disposed && !this.#runningMesh() && (state === "closed" || state === "failed" || !this.#settled && state === "interrupted")) {
+                    this.#fail(new Error("group peer unavailable: " + remote));
+                  }
+                })
+              );
+            }
+          })
+        )
+      ).then(() => {
+        if (this.#disposed) {
+          return;
+        }
+        if ([...this.#peers.values()].some((p) => p.transport.state && p.transport.state !== "open")) {
+          throw new Error("group transport not open");
+        }
+        if (this.#topology === "star") {
+          this.#router = createStarTransports({
+            players: this.#roster,
+            localPlayerId: this.#self,
+            hostPlayerId: this.#host,
+            sessionId: this.#sessionId,
+            physicalTransports: new Map([...this.#peers].map(([id, p]) => [id, p.transport])),
+            onError: this.#fail
+          });
+        }
+        this.#localReady = true;
+        this.#status("group-ready", {
+          players: [...this.#roster]
+        });
+        if (this.#disposed) {
+          return;
+        }
+        if (this.#role === "host") {
+          this.#ready.add(this.#self);
+          this.#hostProgress();
+        } else {
+          this.#send(this.#host, "ready", {
+            rosterKey: this.#rosterKey
+          });
+        }
+      }).catch(this.#fail);
+    }
+    #publishRoster() {
+      this.#send("*", "roster", {
+        players: this.#roster,
+        rosterKey: this.#rosterKey
+      });
+    }
+    #advertise(to = "*") {
+      this.#send(to, "hello", {
+        accepting: this.#phase === "collecting",
+        memberCount: this.#members.size
+      });
+    }
+    #acceptRoster(from, m) {
+      if (from !== this.#host || !Array.isArray(m.players) || m.players.length !== this.#playerCount || m.players.some((id) => !GroupRoom.groupRoomId(id)) || new Set(m.players).size !== this.#playerCount || !m.players.includes(this.#self) || !m.players.includes(this.#host) || m.players.join("\n") !== [...m.players].sort(COMPARE_IDS2).join("\n") || m.rosterKey !== m.players.join("\n")) {
+        this.#fail(new Error("invalid group roster"));
+        return;
+      }
+      if (this.#roster && this.#rosterKey !== m.rosterKey) {
+        this.#fail(new Error("group roster changed"));
+        return;
+      }
+      if (!this.#roster) {
+        this.#roster = Object.freeze([...m.players]);
+        this.#rosterKey = m.rosterKey;
+        this.#phase = "roster";
+        this.#status("group-roster", {
+          players: [...this.#roster]
+        });
+      }
+      this.#send(this.#host, "ack", {
+        rosterKey: this.#rosterKey
+      });
+    }
+    #receive = (envelope) => {
+      if (this.#disposed || !envelope || envelope.from === this.#self || !GroupRoom.groupRoomId(envelope.from) || !["*", this.#self].includes(envelope.to) || !envelope.message || typeof envelope.message !== "object") {
+        return;
+      }
+      const { from: FROM, to: TO, message: M } = envelope;
+      if (["offer", "answer", "ice", "bye"].includes(M.type)) {
+        if (!this.#roster || TO !== this.#self || M.groupSession !== this.#sessionId || !this.#wantedPeers().includes(FROM)) {
+          return;
+        }
+        const SET = this.#subscribers.get(FROM);
+        if (SET?.size) {
+          for (const FN of SET) {
+            FN(envelope);
+          }
+          return;
+        }
+        const SIZE = ENCODER2.encode(JSON.stringify(M)).length, QUEUED = this.#backlog.get(FROM) ?? [];
+        if (QUEUED.length >= 32 || this.#backlogBytes + SIZE > 2 * 1024 * 1024) {
+          this.#fail(new Error("group signaling backlog capacity"));
+          return;
+        }
+        QUEUED.push({
+          envelope,
+          size: SIZE
+        });
+        this.#backlog.set(FROM, QUEUED);
+        this.#backlogBytes += SIZE;
+        return;
+      }
+      if (M.type !== "group" || M.version !== 1 || M.protocol !== PROTOCOL_VERSION2) {
+        return;
+      }
+      if (this.#role === "host" && M.op === "hello" && M.host === FROM) {
+        if (["checking", "collecting"].includes(this.#phase)) {
+          this.#fail(new Error("room code is already in use"));
+        } else if (M.accepting !== false) {
+          this.#advertise(FROM);
+        }
+        return;
+      }
+      if (this.#role === "join" && M.op === "hello" && M.host === FROM && GroupRoom.groupRoomId(M.sessionId)) {
+        if (this.#host && (this.#host !== FROM || this.#sessionId !== M.sessionId)) {
+          return;
+        }
+        if (M.playerCount !== this.#playerCount || M.topology !== this.#topology) {
+          this.#fail(new Error("group playerCount/topology mismatch"), false);
+          return;
+        }
+        const SELECTED = !!this.#host;
+        if (!this.#host) {
+          this.#host = FROM;
+          this.#sessionId = M.sessionId;
+        }
+        if (!this.#roster) {
+          if (M.accepting === false && !SELECTED) {
+            this.#fail(new Error("group room is full or already started"), false);
+            return;
+          }
+          this.#send(this.#host, "join");
+        }
+        return;
+      }
+      if (this.#role === "host" && M.op === "discover") {
+        if (this.#phase !== "checking") {
+          this.#advertise(FROM);
+        }
+        return;
+      }
+      if (M.host !== this.#host || M.sessionId !== this.#sessionId || M.playerCount !== this.#playerCount || M.topology !== this.#topology) {
+        return;
+      }
+      if (M.op === "leave" && this.#runningMesh()) {
+        return;
+      }
+      if (this.#role === "host") {
+        if (M.op === "join") {
+          if (this.#members.has(FROM)) {
+            if (this.#roster) {
+              this.#publishRoster();
+            }
+            return;
+          }
+          if (this.#phase !== "collecting" || this.#departed.has(FROM)) {
+            this.#send(FROM, "reject", {
+              reason: "group room is full or already started"
+            });
+            return;
+          }
+          this.#members.add(FROM);
+          this.#status("group-members", {
+            players: [...this.#members].sort(COMPARE_IDS2)
+          });
+          if (this.#disposed) {
+            return;
+          }
+          if (this.#members.size === this.#playerCount) {
+            this.#roster = Object.freeze([...this.#members].sort(COMPARE_IDS2));
+            this.#rosterKey = this.#roster.join("\n");
+            this.#phase = "roster";
+            this.#status("group-roster", {
+              players: [...this.#roster]
+            });
+            this.#publishRoster();
+          }
+        } else if (M.op === "leave" && this.#members.has(FROM)) {
+          if (this.#phase === "collecting") {
+            this.#members.delete(FROM);
+            this.#departed.add(FROM);
+            if (this.#departed.size > 64) {
+              this.#fail(new Error("group membership churn limit"));
+            } else {
+              this.#status("group-members", {
+                players: [...this.#members].sort(COMPARE_IDS2)
+              });
+            }
+          } else {
+            this.#fail(new Error("group participant left"));
+          }
+        } else if (this.#roster?.includes(FROM) && M.rosterKey === this.#rosterKey) {
+          if (M.op === "ack") {
+            this.#acks.add(FROM);
+          }
+          if (M.op === "ready" && ["connecting", "starting"].includes(this.#phase)) {
+            this.#ready.add(FROM);
+          }
+          if (M.op === "start-ack" && this.#phase === "starting") {
+            this.#starts.add(FROM);
+          }
+          this.#hostProgress();
+        }
+      } else if (FROM === this.#host) {
+        if (M.op === "reject") {
+          this.#fail(new Error(String(M.reason || "group rejected")), false);
+        } else if (M.op === "leave") {
+          this.#fail(new Error("group host left"), false);
+        } else if (M.op === "roster") {
+          this.#acceptRoster(FROM, M);
+        } else if (this.#roster && M.rosterKey === this.#rosterKey) {
+          if (M.op === "connect") {
+            this.#connect();
+            if (this.#localReady) {
+              this.#send(this.#host, "ready", {
+                rosterKey: this.#rosterKey
+              });
+            }
+          }
+          if (M.op === "start" && this.#localReady) {
+            this.#send(this.#host, "start-ack", {
+              rosterKey: this.#rosterKey
+            }).then(this.#finish);
+          }
+        }
+      }
+    };
+  };
   var APP_MESSAGE_LIMIT = 256 * 1024 - 1024;
   var APP_HIGH_WATER = 512 * 1024;
   var APP_LOW_WATER = 128 * 1024;
@@ -9824,9 +10966,9 @@
       return message.version === this.#version ? null : { kind: "version", local: this.#version, remote: message.version };
     }
     #reportMismatch(peerId, mismatch) {
-      const KEY = `${peerId}:${mismatch.kind}:${mismatch.remote}`;
-      if (this.#mismatchKey !== KEY) {
-        this.#mismatchKey = KEY;
+      const KEY2 = `${peerId}:${mismatch.kind}:${mismatch.remote}`;
+      if (this.#mismatchKey !== KEY2) {
+        this.#mismatchKey = KEY2;
         this.#emit("version-mismatch", { peerId, ...mismatch });
       }
     }
@@ -9995,11 +11137,11 @@
         return;
       }
       const NEWER = this.#lastOffer.peer !== from || message.serial > this.#lastOffer.serial;
-      const KEY = `${from}:${message.serial}`;
-      if (!this.#host && NEWER && !(this.#remoteId && from !== this.#remoteId) && (this.#earlyIce.has(KEY) || this.#earlyIce.size < 8)) {
-        const KEPT = this.#earlyIce.get(KEY) ?? [];
+      const KEY2 = `${from}:${message.serial}`;
+      if (!this.#host && NEWER && !(this.#remoteId && from !== this.#remoteId) && (this.#earlyIce.has(KEY2) || this.#earlyIce.size < 8)) {
+        const KEPT = this.#earlyIce.get(KEY2) ?? [];
         if (KEPT.length + CANDIDATES.length <= ICE_BUFFER_LIMIT) {
-          this.#earlyIce.set(KEY, [...KEPT, ...CANDIDATES]);
+          this.#earlyIce.set(KEY2, [...KEPT, ...CANDIDATES]);
         }
       }
     }
@@ -10017,9 +11159,11 @@
     #subscribeStatus = (listener) => this.#channels.transport.subscribeStatus(listener);
   };
   var LIFETIME_MS = 3e5;
+  var GROUP_LIFETIME_MS = 12e4;
   var GUEST_WAIT_MS = 25e3;
   var CLOCK_SKEW_MS = 6e4;
-  var ID = /^[a-zA-Z0-9_.-]{1,24}$/;
+  var KEY = /^[a-zA-Z0-9_.-]{1,48}$/;
+  var MAP_ID = /^[a-zA-Z0-9_.-]{1,24}$/;
   var VERSION2 = /^[a-zA-Z0-9_.+-]{1,64}$/;
   var InviteLink = class _InviteLink {
     static fail(code = "invalid") {
@@ -10037,19 +11181,22 @@
       }
       return page;
     }
-    static issue({ url, gameCode, version, mode = "default", map }) {
-      const PAGE = _InviteLink.page(url);
-      if (![gameCode, mode, ...map === void 0 ? [] : [map]].every(
-        (value) => typeof value === "string" && ID.test(value)
-      ) || typeof version !== "string" || !VERSION2.test(version)) {
+    static validate({ playerCount, gameCode, mode, map, version }) {
+      if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 8 || ![gameCode, mode].every((value) => typeof value === "string" && KEY.test(value)) || map !== void 0 && (typeof map !== "string" || !MAP_ID.test(map)) || typeof version !== "string" || !VERSION2.test(version)) {
         _InviteLink.fail();
       }
-      const NONCE = Array.from(
-        globalThis.crypto.getRandomValues(new Uint8Array(16)),
-        (byte) => byte.toString(16).padStart(2, "0")
-      ).join("");
+    }
+    static issue({ url, gameCode, version, mode = "default", map, playerCount = 2 }) {
+      const PAGE = _InviteLink.page(url);
+      _InviteLink.validate({ playerCount, gameCode, mode, map, version });
+      const NONCE = NOSTR_TO_HEX(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+      const EXPIRY = Date.now() + _InviteLink.lifetime(playerCount);
+      const FIELDS = [gameCode, version, mode, map, EXPIRY, NONCE];
+      if (playerCount > 2) {
+        FIELDS.push(playerCount);
+      }
       PAGE.search = "";
-      PAGE.hash = "invite=" + [gameCode, version, mode, map, Date.now() + LIFETIME_MS, NONCE].join("~");
+      PAGE.hash = "invite=" + FIELDS.join("~");
       return _InviteLink.parse(PAGE, gameCode, version, "host");
     }
     static read({ url, gameCode, version }) {
@@ -10061,15 +11208,16 @@
     }
     static parse(page, gameCode, version, role) {
       const FIELDS = page.hash.slice("#invite=".length).split("~");
-      const [GAME, BUILD, MODE, MAP, EXPIRY, NONCE] = FIELDS;
-      if (FIELDS.length !== 6 || GAME !== gameCode || !ID.test(GAME) || !VERSION2.test(BUILD) || !ID.test(MODE) || MAP && !ID.test(MAP) || !/^\d{13}$/.test(EXPIRY) || !/^[0-9a-f]{32}$/.test(NONCE)) {
+      const [GAME, BUILD, MODE, MAP, EXPIRY, NONCE, COUNT] = FIELDS;
+      if (FIELDS.length !== 6 && !(FIELDS.length === 7 && /^[3-8]$/.test(COUNT)) || GAME !== gameCode || !KEY.test(GAME) || !VERSION2.test(BUILD) || !KEY.test(MODE) || MAP && !MAP_ID.test(MAP) || !/^\d{13}$/.test(EXPIRY) || !/^[0-9a-f]{32}$/.test(NONCE)) {
         _InviteLink.fail();
       }
       if (BUILD !== version) {
         _InviteLink.fail("version");
       }
       const EXPIRES_AT = Number(EXPIRY);
-      _InviteLink.remaining(EXPIRES_AT);
+      const PLAYER_COUNT = COUNT === void 0 ? 2 : Number(COUNT);
+      _InviteLink.remaining(EXPIRES_AT, PLAYER_COUNT);
       return Object.freeze({
         url: page.href,
         gameCode,
@@ -10077,19 +11225,24 @@
         mode: MODE,
         map: MAP || void 0,
         role,
+        playerCount: PLAYER_COUNT,
         expiresAt: EXPIRES_AT,
         matchId: NONCE
       });
     }
-    static remaining(expiresAt) {
+    static lifetime(playerCount) {
+      return playerCount > 2 ? GROUP_LIFETIME_MS : LIFETIME_MS;
+    }
+    static remaining(expiresAt, playerCount) {
+      const LIMIT = _InviteLink.lifetime(playerCount);
       const LEFT = expiresAt - Date.now();
-      if (!Number.isSafeInteger(LEFT) || LEFT > LIFETIME_MS + CLOCK_SKEW_MS) {
+      if (!Number.isSafeInteger(LEFT) || LEFT > LIMIT + CLOCK_SKEW_MS) {
         _InviteLink.fail();
       }
       if (LEFT <= 0) {
         _InviteLink.fail("expired");
       }
-      return Math.min(LEFT, LIFETIME_MS);
+      return Math.min(LEFT, LIMIT);
     }
     static async connect({ invite, signal, roomOptions }) {
       signal?.throwIfAborted();
@@ -10100,23 +11253,32 @@
         map: MAP,
         matchId: NONCE,
         role: ROLE,
-        expiresAt: EXPIRY
+        expiresAt: EXPIRY,
+        playerCount: COUNT = 2
       } = invite;
-      const LEFT = _InviteLink.remaining(EXPIRY);
-      const ROOM = await createNostrRoom({
+      const ROOM_KEY = ["invite", NONCE, GAME, MODE, MAP].join(":");
+      const NAMESPACE = COUNT === 2 && GAME.length <= 24 && MODE.length <= 24 ? ROOM_KEY : "invite:" + NOSTR_TO_HEX(
+        await NOSTR_HASH(NOSTR_ENCODER.encode([ROOM_KEY, BUILD, COUNT].join(":")), globalThis.crypto)
+      );
+      signal?.throwIfAborted();
+      const LEFT = _InviteLink.remaining(EXPIRY, COUNT);
+      const OPTIONS = {
         ...roomOptions,
         role: ROLE,
-        namespace: ["invite", NONCE, GAME, MODE, MAP].join(":"),
+        namespace: NAMESPACE,
         room: String(parseInt(NONCE.slice(0, 8), 16) % 1e4).padStart(4, "0"),
+        signal
+      };
+      const ROOM = COUNT > 2 ? await createNostrGroupRoom({ ...OPTIONS, playerCount: COUNT, timeoutMs: LEFT }) : await createNostrRoom({
+        ...OPTIONS,
         version: BUILD,
         collisionCheckMs: 0,
-        timeoutMs: ROLE === "host" ? LEFT : Math.min(LEFT, GUEST_WAIT_MS),
-        signal
+        timeoutMs: ROLE === "host" ? LEFT : Math.min(LEFT, GUEST_WAIT_MS)
       });
       return { room: ROOM, matchId: NONCE };
     }
     static async share({ invite, title, text, clipboardOnly = false }) {
-      _InviteLink.remaining(invite.expiresAt);
+      _InviteLink.remaining(invite.expiresAt, invite.playerCount);
       const NAV = globalThis.navigator;
       if (!clipboardOnly && NAV?.share) {
         try {
@@ -10142,8 +11304,689 @@
   var READ_INVITE_LINK = InviteLink.read;
   var CONNECT_INVITE = InviteLink.connect;
   var SHARE_INVITE = InviteLink.share;
-  var STAR_HEADER = 24;
-  var STAR_PAYLOAD = CHUNK_SIZE2 - STAR_HEADER;
+  var Matchmaking = class _Matchmaking {
+    /** Read the same queue without joining it or exposing a player profile. */
+    static async checkOneToOneQueue({
+      url,
+      gameCode,
+      version,
+      mode = DEFAULT_MODE,
+      fetchImpl = globalThis.fetch,
+      signal,
+      timeoutMs = 5e3
+    }) {
+      const ENDPOINT2 = new URL(url);
+      if (!["ws:", "wss:"].includes(ENDPOINT2.protocol) || ENDPOINT2.username || ENDPOINT2.password || typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
+        throw new TypeError("Invalid matchmaking queue probe");
+      }
+      ENDPOINT2.protocol = ENDPOINT2.protocol === "wss:" ? "https:" : "http:";
+      ENDPOINT2.pathname = ENDPOINT2.pathname.replace(/\/$/u, "") + "/status";
+      ENDPOINT2.search = new URLSearchParams({ gameCode, version, mode }).toString();
+      ENDPOINT2.hash = "";
+      signal?.throwIfAborted();
+      const TIMEOUT = AbortSignal.timeout(timeoutMs);
+      try {
+        const RESPONSE = await fetchImpl(ENDPOINT2.href, {
+          cache: "no-store",
+          credentials: "omit",
+          redirect: "error",
+          signal: signal ? AbortSignal.any([signal, TIMEOUT]) : TIMEOUT
+        });
+        if (RESPONSE.ok) {
+          const { waiting: WAITING } = await RESPONSE.json();
+          signal?.throwIfAborted();
+          if (typeof WAITING === "boolean") {
+            return WAITING ? "waiting" : "empty";
+          }
+        }
+      } catch {
+      }
+      signal?.throwIfAborted();
+      return "unknown";
+    }
+    // Matchmaking only assigns an invite. The existing room owns signaling and WebRTC.
+    static findOneToOneRoom(options, ...args) {
+      return new MatchmakingRequest().open(options, ...args);
+    }
+    static async connectOneToOneMatch(options) {
+      const { matchId: MATCH_ID, ...INVITE } = await _Matchmaking.findOneToOneRoom(options);
+      const ROOM = await createNostrRoom({
+        ...options.roomOptions,
+        ...INVITE,
+        signal: options.signal
+      });
+      return { matchId: MATCH_ID, room: ROOM };
+    }
+  };
+  var CHECK_ONE_TO_ONE_QUEUE = Matchmaking.checkOneToOneQueue;
+  var FIND_ONE_TO_ONE_ROOM = Matchmaking.findOneToOneRoom;
+  var CONNECT_ONE_TO_ONE_MATCH = Matchmaking.connectOneToOneMatch;
+  var DEFAULT_MODE = "default";
+  var MatchmakingRequest = class {
+    #url;
+    #gameCode;
+    #version;
+    #mode;
+    #webSocketImpl;
+    #signal;
+    #waitTimeoutMs;
+    #onQueued;
+    open({
+      url,
+      gameCode,
+      version,
+      mode = DEFAULT_MODE,
+      WebSocketImpl: webSocketImpl = globalThis.WebSocket,
+      signal,
+      waitTimeoutMs = 1e5,
+      onQueued
+    }) {
+      const OWNER = this;
+      this.#url = url;
+      this.#gameCode = gameCode;
+      this.#version = version;
+      this.#mode = mode;
+      this.#webSocketImpl = webSocketImpl;
+      this.#signal = signal;
+      this.#waitTimeoutMs = waitTimeoutMs;
+      this.#onQueued = onQueued;
+      return new Promise((resolve, reject) => {
+        if (this.#signal?.aborted) {
+          reject(Object.assign(new Error("Matchmaking cancelled"), { code: "cancelled" }));
+          return;
+        }
+        const SOCKET = new this.#webSocketImpl(this.#url);
+        let assignment;
+        let closed = false;
+        const TIMER = setTimeout(() => stop("client-timeout"), this.#waitTimeoutMs);
+        function send(frame) {
+          try {
+            SOCKET.send(JSON.stringify(frame));
+          } catch {
+            stop("connection-closed");
+          }
+        }
+        function stop(reason, result) {
+          if (closed) {
+            return;
+          }
+          closed = true;
+          clearTimeout(TIMER);
+          OWNER.#signal?.removeEventListener("abort", abort);
+          if (result) {
+            resolve(result);
+          } else {
+            reject(Object.assign(new Error(`Matchmaking ended: ${reason}`), { code: reason }));
+          }
+          if (SOCKET.readyState < 2) {
+            SOCKET.close();
+          }
+        }
+        function abort() {
+          if (SOCKET.readyState === 1) {
+            send({ type: "cancel" });
+          }
+          stop("cancelled");
+        }
+        this.#signal?.addEventListener("abort", abort, { once: true });
+        SOCKET.addEventListener(
+          "open",
+          () => send({ type: "join", gameCode: this.#gameCode, version: this.#version, mode: this.#mode })
+        );
+        SOCKET.addEventListener("error", () => stop("unavailable"));
+        SOCKET.addEventListener("close", () => stop("connection-closed"));
+        SOCKET.addEventListener("message", (event) => {
+          if (closed || typeof event.data !== "string" || event.data.length > 2048) {
+            return;
+          }
+          let frame;
+          try {
+            frame = JSON.parse(event.data);
+          } catch {
+            stop("invalid-response");
+            return;
+          }
+          if (frame?.type === "queued" && !assignment) {
+            try {
+              (0, this.#onQueued)?.();
+            } catch {
+            }
+          } else if (frame?.type === "matched" && !assignment && typeof frame.matchId === "string" && frame.matchId.length > 0 && typeof frame.roomCode === "string" && /^[0-9]{4}$/.test(frame.roomCode) && typeof frame.namespace === "string" && frame.namespace === `${this.#gameCode}:match:${frame.matchId}` && ["host", "join"].includes(frame.role)) {
+            assignment = {
+              matchId: frame.matchId,
+              namespace: frame.namespace,
+              room: frame.roomCode,
+              role: frame.role,
+              version: this.#version
+            };
+            send({ type: "accept", matchId: frame.matchId });
+          } else if (frame?.type === "start" && assignment && frame.matchId === assignment.matchId) {
+            stop(null, assignment);
+          } else if (frame?.type === "ended") {
+            stop(frame.reason);
+          } else {
+            stop("invalid-response");
+          }
+        });
+      });
+    }
+  };
+  var GroupInvite = class {
+    static resolve({ capacity, playerCount, room }) {
+      INTEGER2(capacity, "capacity", 2, 8);
+      const SIZES = capacity - 1;
+      if (room !== void 0) {
+        if (playerCount !== void 0 || typeof room !== "string" || !/^\d{4}$/.test(room)) {
+          throw new TypeError("Expected only a four-digit group code");
+        }
+        return { role: "join", room, playerCount: 1 + Math.ceil((Number(room) + 1) * SIZES / 1e4) };
+      }
+      INTEGER2(playerCount, "playerCount", 2, capacity);
+      const FIRST = Math.floor(1e4 * (playerCount - 2) / SIZES);
+      const WIDTH = Math.floor(1e4 * (playerCount - 1) / SIZES) - FIRST;
+      const SAMPLE = new Uint16Array(1);
+      do {
+        globalThis.crypto.getRandomValues(SAMPLE);
+      } while (SAMPLE[0] >= 65536 - 65536 % WIDTH);
+      return { role: "host", room: String(FIRST + SAMPLE[0] % WIDTH).padStart(4, "0"), playerCount };
+    }
+  };
+  var GROUP_INVITE = GroupInvite.resolve;
+  async function findGroupRoom(...args) {
+    return new GroupRequest().open(...args);
+  }
+  var GroupRequest = class {
+    #socket;
+    #signal;
+    #gameCode;
+    #observer;
+    #resolve;
+    #reject;
+    #timer;
+    #waiting;
+    #soloTicket;
+    #assignment;
+    #closed = false;
+    open({
+      url,
+      gameCode,
+      version,
+      mode = "default",
+      signal,
+      onWaiting,
+      WebSocketImpl: webSocketImpl = globalThis.WebSocket,
+      waitTimeoutMs = 1e5
+    }) {
+      INTEGER2(waitTimeoutMs, "waitTimeoutMs", 1, 2147483647);
+      this.#gameCode = gameCode;
+      this.#signal = signal;
+      this.#observer = onWaiting;
+      return new Promise((resolve, reject) => {
+        this.#resolve = resolve;
+        this.#reject = reject;
+        if (signal?.aborted) {
+          this.#stop("cancelled");
+          return;
+        }
+        this.#socket = new webSocketImpl(url);
+        this.#timer = setTimeout(() => this.#stop("client-timeout"), waitTimeoutMs);
+        signal?.addEventListener("abort", this.#abort, { once: true });
+        this.#socket.addEventListener("open", () => this.#send({ type: "join", gameCode, version, mode }));
+        this.#socket.addEventListener("message", this.#receive);
+        this.#socket.addEventListener("error", () => this.#stop("unavailable"));
+        this.#socket.addEventListener("close", () => this.#stop("connection-closed"));
+      });
+    }
+    #abort = () => {
+      if (this.#socket.readyState === 1) {
+        this.#send({ type: "cancel" });
+      }
+      this.#stop("cancelled");
+    };
+    #stop(reason, result) {
+      if (this.#closed) {
+        return;
+      }
+      this.#closed = true;
+      clearTimeout(this.#timer);
+      this.#signal?.removeEventListener("abort", this.#abort);
+      if (this.#socket?.readyState < 2) {
+        this.#socket.close();
+      }
+      if (reason) {
+        this.#reject(Object.assign(new Error("Matchmaking ended: " + reason), { code: reason }));
+      } else {
+        this.#resolve(result);
+      }
+    }
+    #send(packet) {
+      if (this.#closed) {
+        return false;
+      }
+      try {
+        this.#socket.send(JSON.stringify(packet));
+        return true;
+      } catch {
+        this.#stop("connection-closed");
+        return false;
+      }
+    }
+    #notify(value) {
+      try {
+        (0, this.#observer)?.(value);
+      } catch {
+      }
+    }
+    #queue(frame) {
+      const { count: COUNT, capacity: CAPACITY, leader: LEADER, canFill: CAN_FILL, ticket: TICKET } = frame;
+      if (!Number.isInteger(COUNT) || COUNT < 1 || COUNT >= CAPACITY || typeof LEADER !== "boolean" || typeof CAN_FILL !== "boolean" || CAN_FILL && !LEADER || typeof TICKET !== "string" || !TICKET) {
+        this.#stop("invalid-response");
+        return;
+      }
+      this.#assignment = null;
+      this.#soloTicket = null;
+      this.#waiting = frame;
+      this.#notify({
+        count: COUNT,
+        capacity: CAPACITY,
+        leader: LEADER,
+        canFill: CAN_FILL,
+        fill: () => {
+          if (this.#closed || !CAN_FILL || this.#waiting !== frame) {
+            return false;
+          }
+          this.#waiting = null;
+          if (COUNT === 1) {
+            this.#soloTicket = TICKET;
+          }
+          return this.#send({ type: "fill", ticket: TICKET });
+        }
+      });
+    }
+    #match(frame) {
+      const {
+        matchId: ID,
+        namespace: NAMESPACE,
+        roomCode: ROOM,
+        role: ROLE,
+        playerCount: PLAYERS,
+        capacity: CAPACITY,
+        countdownMs: COUNTDOWN
+      } = frame;
+      if (typeof ID !== "string" || !ID || NAMESPACE !== this.#gameCode + ":group:" + ID || typeof ROOM !== "string" || !/^\d{4}$/.test(ROOM) || !["host", "join"].includes(ROLE) || !Number.isInteger(PLAYERS) || PLAYERS < 2 || PLAYERS > CAPACITY || !Number.isSafeInteger(COUNTDOWN) || COUNTDOWN < 0 || COUNTDOWN > 2147483647) {
+        this.#stop("invalid-response");
+        return;
+      }
+      this.#waiting = null;
+      this.#soloTicket = null;
+      this.#assignment = {
+        matchId: ID,
+        namespace: NAMESPACE,
+        room: ROOM,
+        role: ROLE,
+        playerCount: PLAYERS,
+        capacity: CAPACITY,
+        countdownMs: COUNTDOWN
+      };
+      this.#notify(null);
+      this.#send({ type: "accept", matchId: ID });
+    }
+    #receive = ({ data }) => {
+      if (this.#closed) {
+        return;
+      }
+      let frame;
+      try {
+        frame = typeof data === "string" && data.length <= 2048 && JSON.parse(data);
+      } catch {
+        this.#stop("invalid-response");
+        return;
+      }
+      if (frame?.type === "ended" && typeof frame.reason === "string" && frame.reason) {
+        this.#stop(frame.reason);
+      } else if (frame?.type === "solo" && this.#soloTicket && frame.ticket === this.#soloTicket) {
+        this.#notify(null);
+        this.#stop(null, null);
+      } else if (frame?.type === "start" && this.#assignment && frame.matchId === this.#assignment.matchId) {
+        this.#stop(null, this.#assignment);
+      } else if (!Number.isInteger(frame?.capacity) || frame.capacity < 2 || frame.capacity > 8) {
+        this.#stop("invalid-response");
+      } else if (frame.type === "waiting") {
+        this.#queue(frame);
+      } else if (frame.type === "matched") {
+        this.#match(frame);
+      } else {
+        this.#stop("invalid-response");
+      }
+    };
+  };
+  var ENDPOINT = "wss://bloom-matchmaking.byh-playground.workers.dev/matchmaking";
+  var QUEUE_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
+  var FEEDBACK = {
+    expired: "초대 시간이 지났어요. 새 링크로 다시 시도하세요.",
+    version: "게임 버전이 달라요. 모두 새로고침해 주세요.",
+    invalid: "초대 링크가 올바르지 않아요. 링크를 다시 확인하세요.",
+    incompatible: "이 초대는 현재 게임의 모드, 맵 또는 인원과 맞지 않아요.",
+    timeout: "상대와 연결하지 못했어요. 다시 시도하세요.",
+    "client-timeout": "대기 시간이 지났어요. 다시 매칭해 주세요."
+  };
+  var STYLE = `
+[data-lobby-state] { font: 600 15px/1.4 system-ui,sans-serif; color: var(--lobby-ink, #eef5ff); background:var(--lobby-surface, #152238); border-radius:18px; padding:14px; max-width:480px; box-sizing:border-box; margin-inline:auto; }
+[data-lobby-state] [hidden] { display:none!important }
+[data-lobby-state] [data-lobby-row] { display:flex; flex-wrap:wrap; gap:10px }
+[data-lobby-state] button { flex:1 1 112px; display:flex; align-items:center; justify-content:center; gap:7px; border:1px solid #ffffff45; color:inherit; background:#ffffff0e; border-radius:12px; padding:8px; min-height:56px; cursor:pointer; font:inherit; white-space:nowrap; touch-action:manipulation }
+[data-lobby-state] button:hover { filter:brightness(1.13); border-color:currentColor }
+[data-lobby-state] button:active { transform: translateY(1px) }
+[data-lobby-state] button:focus-visible, [data-lobby-link]:focus-visible { outline:3px solid #ffd983; outline-offset:2px }
+[data-lobby-state] button:is([data-lobby-action="invite"],[data-lobby-action="share"]) { color:var(--lobby-accent-ink,#0b2a32); background:var(--lobby-accent,#71e4c6) }
+[data-lobby-state] svg { width:20px; height:20px; flex:none }
+[data-lobby-state] [data-lobby-status] { display:block; text-align:center; font-size:14px; margin:0 0 12px; overflow-wrap:anywhere; word-break:keep-all }
+[data-lobby-state="error"] [data-lobby-status] { color:#ffce94 }
+[data-lobby-state] [data-lobby-link] { display:block; width:100%; font:400 16px/1.35 system-ui,sans-serif; border-radius:8px; background:#060d1d70; color:inherit; border:1px solid #ffffff40; padding:10px; box-sizing:border-box; margin:0 0 10px; user-select:text }
+[data-lobby-state] [data-lobby-time] { display:block; text-align:center; font-variant-numeric:tabular-nums; margin-bottom:10px }
+[data-lobby-state] [data-lobby-action="cancel"] { width:100%; margin-top:10px; font-size:14px }
+`;
+  var LobbyPanel = class {
+    #root;
+    #status;
+    #idle;
+    #sharing;
+    #link;
+    #timer;
+    #cancel;
+    constructor(element, action) {
+      const ROOT = element.ownerDocument.createElement("section");
+      this.#root = ROOT;
+      ROOT.setAttribute("aria-label", "온라인 플레이");
+      ROOT.innerHTML = `<style>${STYLE}</style>
+        <div data-lobby-status role="status" aria-live="polite"></div>
+        <div data-lobby-row>
+            <button type="button" data-lobby-action="invite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M19 7v6m-3-3h6"/></svg>친구 초대</button>
+            <button type="button" data-lobby-action="public"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>공개 매칭</button>
+        </div>
+        <div data-lobby-share>
+            <span data-lobby-time></span>
+            <input data-lobby-link type="text" aria-label="친구 초대 링크" readonly>
+            <div data-lobby-row>
+                <button type="button" data-lobby-action="share">다시 공유</button>
+                <button type="button" data-lobby-action="copy">링크 복사</button>
+            </div>
+        </div>
+        <button type="button" data-lobby-action="cancel">취소</button>`;
+      this.#status = ROOT.querySelector("[data-lobby-status]");
+      this.#idle = ROOT.querySelector("[data-lobby-row]");
+      this.#sharing = ROOT.querySelector("[data-lobby-share]");
+      this.#link = ROOT.querySelector("[data-lobby-link]");
+      this.#timer = ROOT.querySelector("[data-lobby-time]");
+      this.#cancel = ROOT.querySelector('[data-lobby-action="cancel"]');
+      this.#link.onclick = () => this.select();
+      ROOT.onclick = (event) => {
+        const BUTTON = event.target.closest("button[data-lobby-action]");
+        if (BUTTON && !BUTTON.closest("[hidden]")) {
+          action(BUTTON.dataset.lobbyAction);
+        }
+      };
+      element.append(ROOT);
+    }
+    show(state, message, url = "") {
+      this.#root.dataset.lobbyState = state;
+      this.#idle.hidden = state !== "idle" && state !== "error";
+      this.#sharing.hidden = state !== "inviting";
+      this.#cancel.hidden = !this.#idle.hidden || state === "connected";
+      this.#link.value = url;
+      this.status(message);
+    }
+    status(message) {
+      this.#status.textContent = message;
+    }
+    countdown(seconds) {
+      this.#timer.textContent = "초대 만료까지 " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    }
+    select() {
+      this.#link.focus();
+      this.#link.select();
+    }
+    remove() {
+      this.#root.remove();
+    }
+  };
+  var MultiplayerLobby = class _MultiplayerLobby {
+    static mount(options) {
+      const LOBBY = new _MultiplayerLobby(options);
+      return Object.freeze({ dispose: LOBBY.dispose, cancel: LOBBY.cancel });
+    }
+    #game;
+    #roomOptions;
+    #url;
+    #endpoint;
+    #panel;
+    #onMatch;
+    #onError;
+    #request;
+    #invite;
+    #clock;
+    #view;
+    #handedOff = false;
+    #disposed = false;
+    constructor({
+      element,
+      gameCode,
+      version,
+      mode = "default",
+      map,
+      playerCount = 2,
+      matchmakingUrl,
+      roomOptions,
+      url = globalThis.location.href,
+      onMatch,
+      onError
+    }) {
+      InviteLink.validate({ gameCode, version, mode, map, playerCount });
+      if (!element?.ownerDocument || typeof onMatch !== "function" || onError !== void 0 && typeof onError !== "function" || !QUEUE_KEY.test(gameCode) || !QUEUE_KEY.test(mode) || map !== void 0 && version.length + 1 + map.length > 64) {
+        throw new TypeError("Invalid multiplayer lobby options");
+      }
+      this.#game = { gameCode, version, mode, map, playerCount };
+      this.#url = url;
+      this.#endpoint = matchmakingUrl ?? (playerCount === 2 ? ENDPOINT : ENDPOINT + "/group");
+      this.#roomOptions = roomOptions;
+      this.#onMatch = onMatch;
+      this.#onError = onError;
+      this.#panel = new LobbyPanel(element, this.#action);
+      this.cancel();
+      this.#view = element.ownerDocument.defaultView;
+      this.#view.addEventListener("hashchange", this.#hashChange);
+      this.#incoming(url);
+    }
+    #hashChange = (event) => this.#incoming(event.newURL);
+    #incoming(url) {
+      const GAME = this.#game;
+      try {
+        const HASH = new URL(url).hash;
+        if (!/^#invite(?:=|$)/.test(HASH)) {
+          return;
+        }
+        const { location: LOCATION, history: HISTORY } = this.#view;
+        if (LOCATION.hash === HASH) {
+          HISTORY.replaceState(HISTORY.state, "", LOCATION.href.split("#")[0]);
+        }
+        if (this.#request || this.#handedOff || this.#disposed) {
+          return;
+        }
+        const INVITE = READ_INVITE_LINK({ url, ...GAME });
+        if (INVITE) {
+          if (INVITE.mode !== GAME.mode || INVITE.map !== GAME.map || INVITE.playerCount !== GAME.playerCount) {
+            throw Object.assign(new Error("Incompatible invite"), { code: "incompatible" });
+          }
+          this.#begin(INVITE);
+        }
+      } catch (error) {
+        this.#error(error);
+      }
+    }
+    #action = (action) => {
+      if (this.#disposed) {
+        return;
+      }
+      if (action === "cancel") {
+        this.cancel();
+      } else if (action === "copy" || action === "share") {
+        this.#share(action === "copy");
+      } else if (!this.#request) {
+        if (action === "public") {
+          this.#begin(null);
+          return;
+        }
+        try {
+          const INVITE = CREATE_INVITE_LINK({ ...this.#game, url: this.#url });
+          this.#begin(INVITE);
+          this.#share(false);
+        } catch (error) {
+          this.#error(error);
+        }
+      }
+    };
+    async #share(clipboardOnly) {
+      const INVITE = this.#invite;
+      if (!INVITE) {
+        return;
+      }
+      try {
+        const RESULT = await SHARE_INVITE({ invite: INVITE, clipboardOnly });
+        if (this.#invite !== INVITE) {
+          return;
+        }
+        this.#panel.status(
+          {
+            shared: "친구가 링크를 열면 시작합니다.",
+            copied: "링크를 복사했어요. 친구에게 보내세요.",
+            manual: "아래 링크를 선택해 친구에게 보내세요.",
+            cancelled: "공유를 취소했어요. 초대 링크는 아직 유효해요."
+          }[RESULT]
+        );
+        if (RESULT === "manual") {
+          this.#panel.select();
+        }
+      } catch (error) {
+        if (this.#invite === INVITE) {
+          this.#error(error);
+        }
+      }
+    }
+    #begin(invite) {
+      const REQUEST = new AbortController();
+      this.#request = REQUEST;
+      this.#invite = invite;
+      if (invite?.role === "host") {
+        this.#panel.show("inviting", "친구를 기다리고 있어요.", invite.url);
+      } else if (invite) {
+        this.#panel.show("joining", "친구의 방에 입장하고 있어요.");
+      } else {
+        this.#panel.show("matching", "함께할 상대를 찾고 있어요.");
+      }
+      if (invite) {
+        const COUNTDOWN = () => {
+          const LEFT = Math.ceil((invite.expiresAt - Date.now()) / 1e3);
+          if (this.#request !== REQUEST) {
+            return;
+          }
+          if (LEFT <= 0) {
+            this.#error(Object.assign(new Error("Invite expired"), { code: "expired" }));
+          } else {
+            this.#panel.countdown(LEFT);
+          }
+        };
+        this.#clock = setInterval(COUNTDOWN, 1e3);
+        COUNTDOWN();
+      }
+      this.#connect(REQUEST, invite);
+    }
+    async #publicMatch(signal) {
+      const { playerCount: COUNT, gameCode: GAME, version: VERSION3, mode: MODE, map: MAP } = this.#game;
+      const OPTIONS = {
+        url: this.#endpoint,
+        gameCode: GAME,
+        mode: MODE,
+        version: MAP === void 0 ? VERSION3 : VERSION3 + "~" + MAP,
+        signal
+      };
+      if (COUNT === 2) {
+        return CONNECT_ONE_TO_ONE_MATCH({ ...OPTIONS, roomOptions: this.#roomOptions });
+      }
+      const ASSIGNMENT = await findGroupRoom({
+        ...OPTIONS,
+        onWaiting: (waiting) => {
+          if (waiting && !signal.aborted) {
+            this.#panel.status("참가자를 기다리고 있어요. " + waiting.count + " / " + COUNT);
+          }
+        }
+      });
+      if (ASSIGNMENT?.playerCount !== COUNT) {
+        throw Object.assign(new Error("Unexpected group size"), { code: "incompatible" });
+      }
+      const ROOM = await createNostrGroupRoom({ ...this.#roomOptions, ...ASSIGNMENT, signal });
+      return { room: ROOM, matchId: ASSIGNMENT.matchId };
+    }
+    async #connect(request, invite) {
+      const SIGNAL = request.signal;
+      try {
+        const MATCH = invite ? await CONNECT_INVITE({ invite, signal: SIGNAL, roomOptions: this.#roomOptions }) : await this.#publicMatch(SIGNAL);
+        if (this.#game.playerCount === 2) {
+          await MATCH.room.opened;
+        }
+        if (this.#request !== request) {
+          MATCH.room.close();
+          return;
+        }
+        this.#reset();
+        this.#handedOff = true;
+        this.#panel.show("connected", "연결됐어요.");
+        try {
+          this.#onMatch({ ...MATCH, ...this.#game });
+        } catch (error) {
+          MATCH.room.close();
+          this.#error(error);
+        }
+      } catch (error) {
+        if (this.#request === request) {
+          this.#error(error);
+        }
+      }
+    }
+    #reset() {
+      clearInterval(this.#clock);
+      const REQUEST = this.#request;
+      this.#request = null;
+      this.#invite = null;
+      return REQUEST;
+    }
+    #error(error) {
+      this.#handedOff = false;
+      const EXPIRED2 = this.#invite && Date.now() >= this.#invite.expiresAt;
+      this.#reset()?.abort();
+      const CODE = EXPIRED2 ? "expired" : error?.code;
+      this.#panel.show(
+        "error",
+        Object.hasOwn(FEEDBACK, CODE) ? FEEDBACK[CODE] : "연결하지 못했어요. 잠시 후 다시 시도하세요."
+      );
+      this.#onError?.(error);
+    }
+    cancel = () => {
+      if (!this.#disposed) {
+        this.#reset()?.abort();
+        this.#handedOff = false;
+        this.#panel.show("idle", this.#game.playerCount + "인 온라인 플레이");
+      }
+    };
+    dispose = () => {
+      if (!this.#disposed) {
+        this.#disposed = true;
+        this.#view.removeEventListener("hashchange", this.#hashChange);
+        this.#reset()?.abort();
+        this.#panel.remove();
+      }
+    };
+  };
+  var MOUNT_MULTIPLAYER_LOBBY = MultiplayerLobby.mount;
   var SaveRules = class {
     static record(data, schema, revision) {
       return { ...data, schema, revision };
@@ -10943,9 +12786,9 @@
           if (!OWNER.#players.includes(id)) {
             OWNER.#incarnations.delete(id);
           }
-          for (const KEY of OWNER.#backlog.keys()) {
-            if (KEY.startsWith(id + ":")) {
-              OWNER.#forgetBacklog(KEY);
+          for (const KEY2 of OWNER.#backlog.keys()) {
+            if (KEY2.startsWith(id + ":")) {
+              OWNER.#forgetBacklog(KEY2);
             }
           }
           return !!LINK;
@@ -10985,19 +12828,19 @@
       }
       this.#interval = setInterval(() => {
         const NOW = NOW_MS2();
-        for (const [ID2, UNTIL] of this.#candidates) {
-          if (UNTIL <= NOW && !this.#players.includes(ID2)) {
-            this.#candidates.delete(ID2);
-            this.#incarnations.delete(ID2);
-            const LINK = this.#links.get(ID2);
+        for (const [ID, UNTIL] of this.#candidates) {
+          if (UNTIL <= NOW && !this.#players.includes(ID)) {
+            this.#candidates.delete(ID);
+            this.#incarnations.delete(ID);
+            const LINK = this.#links.get(ID);
             if (LINK) {
               this.#destroyLink(LINK, "dynamic admission timeout");
             }
           }
         }
-        for (const [KEY, QUEUED] of this.#backlog) {
+        for (const [KEY2, QUEUED] of this.#backlog) {
           if (QUEUED.until <= NOW) {
-            this.#forgetBacklog(KEY);
+            this.#forgetBacklog(KEY2);
           }
         }
         if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement) {
@@ -11335,10 +13178,10 @@
             throw new TypeError("dynamic signaling subscriber");
           }
           link.subscribers.add(fn);
-          const KEY = `${link.id}:${link.generation}:${link.connectionId}`, QUEUED = OWNER.#backlog.get(KEY);
+          const KEY2 = `${link.id}:${link.generation}:${link.connectionId}`, QUEUED = OWNER.#backlog.get(KEY2);
           if (QUEUED) {
             const ITEMS = QUEUED.items.slice();
-            OWNER.#forgetBacklog(KEY);
+            OWNER.#forgetBacklog(KEY2);
             for (const ITEM of ITEMS) {
               if (!OWNER.#disposed) {
                 fn(ITEM.envelope);
@@ -11371,10 +13214,10 @@
       if (!value || typeof value !== "object") {
         return;
       }
-      for (const ID2 of next) {
-        if (ID2 !== this.#self && DynamicRoom.validId(value[ID2])) {
-          if (!this.#links.has(ID2) || !this.#incarnations.has(ID2)) {
-            this.#incarnations.set(ID2, value[ID2]);
+      for (const ID of next) {
+        if (ID !== this.#self && DynamicRoom.validId(value[ID])) {
+          if (!this.#links.has(ID) || !this.#incarnations.has(ID)) {
+            this.#incarnations.set(ID, value[ID]);
           }
         }
       }
@@ -11669,14 +13512,14 @@
       this.#meshPlayers = new Set(NEXT);
       this.#meshUntil = Infinity;
       this.#invitation = null;
-      for (const ID2 of this.#candidates.keys()) {
-        if (NEXT.includes(ID2)) {
-          this.#candidates.delete(ID2);
+      for (const ID of this.#candidates.keys()) {
+        if (NEXT.includes(ID)) {
+          this.#candidates.delete(ID);
         }
       }
-      for (const ID2 of this.#incarnations.keys()) {
-        if (ID2 !== this.#self && !NEXT.includes(ID2) && !this.#links.has(ID2) && !this.#candidates.has(ID2)) {
-          this.#incarnations.delete(ID2);
+      for (const ID of this.#incarnations.keys()) {
+        if (ID !== this.#self && !NEXT.includes(ID) && !this.#links.has(ID) && !this.#candidates.has(ID)) {
+          this.#incarnations.delete(ID);
         }
       }
       this.#saveResume();
@@ -11709,12 +13552,12 @@
       if (this.#leader(FROM) || M.dynamicGeneration < KNOWN || M.dynamicGeneration === KNOWN && (!LINK || LINK.generation !== M.dynamicGeneration || LINK.connectionId !== M.dynamicConnection)) {
         return;
       }
-      const KEY = `${FROM}:${M.dynamicGeneration}:${M.dynamicConnection}`;
-      const QUEUED = this.#backlog.get(KEY) ?? {
+      const KEY2 = `${FROM}:${M.dynamicGeneration}:${M.dynamicConnection}`;
+      const QUEUED = this.#backlog.get(KEY2) ?? {
         items: [],
         until: NOW_MS2() + this.#peerTimeoutMs
       };
-      if (QUEUED.items.length >= 32 || !this.#backlog.has(KEY) && this.#backlog.size >= this.#maxPendingPeers || this.#backlogBytes + size > MAX_BACKLOG_BYTES) {
+      if (QUEUED.items.length >= 32 || !this.#backlog.has(KEY2) && this.#backlog.size >= this.#maxPendingPeers || this.#backlogBytes + size > MAX_BACKLOG_BYTES) {
         return;
       }
       QUEUED.items.push({
@@ -11722,7 +13565,7 @@
         size
       });
       this.#backlogBytes += size;
-      this.#backlog.set(KEY, QUEUED);
+      this.#backlog.set(KEY2, QUEUED);
     }
     #receive(envelope) {
       if (this.#disposed || !envelope || !DynamicRoom.validId(envelope.from) || envelope.from === this.#self || !["*", this.#self].includes(envelope.to) || !envelope.message || typeof envelope.message !== "object") {
@@ -11903,9 +13746,9 @@
         this.#acceptIncarnations(M.peerIncarnations, next);
         this.#meshPlayers = new Set(next);
         this.#meshUntil = NOW_MS2() + this.#peerTimeoutMs;
-        for (const ID2 of next) {
-          if (ID2 !== this.#self) {
-            this.#ensurePeer(ID2).catch(() => {
+        for (const ID of next) {
+          if (ID !== this.#self) {
+            this.#ensurePeer(ID).catch(() => {
             });
           }
         }
@@ -12233,11 +14076,11 @@
         );
         this.#interval.unref?.();
         const CAPABILITY = {};
-        for (const KEY of Object.keys(this.#room)) {
-          Object.defineProperty(CAPABILITY, KEY, {
+        for (const KEY2 of Object.keys(this.#room)) {
+          Object.defineProperty(CAPABILITY, KEY2, {
             enumerable: true,
             configurable: true,
-            get: () => this.#room[KEY]
+            get: () => this.#room[KEY2]
           });
         }
         Object.defineProperties(CAPABILITY, {
@@ -12438,16 +14281,16 @@
     }
     #prune() {
       const NOW = Date.now();
-      for (const [ID2, LEASE] of this.#directory) {
+      for (const [ID, LEASE] of this.#directory) {
         if ((LEASE.refreshUntil ?? LEASE.expiresAt) <= NOW) {
-          this.#directory.delete(ID2);
+          this.#directory.delete(ID);
         }
       }
-      for (const [ID2, SEAT] of this.#reservations) {
-        if (!this.#room || this.#room.players.includes(ID2) || SEAT.expiresAt <= NOW || this.#room.coordinatorId !== this.#room.localPlayerId) {
-          this.#reservations.delete(ID2);
-          if (this.#room && !this.#room.players.includes(ID2)) {
-            this.#room.disconnect(ID2);
+      for (const [ID, SEAT] of this.#reservations) {
+        if (!this.#room || this.#room.players.includes(ID) || SEAT.expiresAt <= NOW || this.#room.coordinatorId !== this.#room.localPlayerId) {
+          this.#reservations.delete(ID);
+          if (this.#room && !this.#room.players.includes(ID)) {
+            this.#room.disconnect(ID);
           }
         }
       }
@@ -13185,12 +15028,12 @@
       return typeof local?.protocol === "string" && local.protocol.length > 0 && local.protocol === remote?.protocol && (local.version === void 0 || typeof local.version === "string" && local.version.length > 0 && local.version === remote.version);
     }
     static createHttpMultiplayerProbe({ url, fetchImpl = globalThis.fetch } = {}) {
-      const ENDPOINT = new URL(url);
-      if (!["http:", "https:"].includes(ENDPOINT.protocol) || typeof fetchImpl !== "function") {
+      const ENDPOINT2 = new URL(url);
+      if (!["http:", "https:"].includes(ENDPOINT2.protocol) || typeof fetchImpl !== "function") {
         throw new TypeError("HTTP multiplayer health URL required");
       }
       return async ({ signal }) => {
-        const RESPONSE = await fetchImpl(ENDPOINT.href, {
+        const RESPONSE = await fetchImpl(ENDPOINT2.href, {
           signal,
           cache: "no-store",
           credentials: "omit",
@@ -13208,194 +15051,6 @@
     invalidSession: 4410,
     retryLater: 1013
   });
-  var GroupInvite = class {
-    static resolve({ capacity, playerCount, room }) {
-      INTEGER2(capacity, "capacity", 2, 8);
-      const SIZES = capacity - 1;
-      if (room !== void 0) {
-        if (playerCount !== void 0 || typeof room !== "string" || !/^\d{4}$/.test(room)) {
-          throw new TypeError("Expected only a four-digit group code");
-        }
-        return { role: "join", room, playerCount: 1 + Math.ceil((Number(room) + 1) * SIZES / 1e4) };
-      }
-      INTEGER2(playerCount, "playerCount", 2, capacity);
-      const FIRST = Math.floor(1e4 * (playerCount - 2) / SIZES);
-      const WIDTH = Math.floor(1e4 * (playerCount - 1) / SIZES) - FIRST;
-      const SAMPLE = new Uint16Array(1);
-      do {
-        globalThis.crypto.getRandomValues(SAMPLE);
-      } while (SAMPLE[0] >= 65536 - 65536 % WIDTH);
-      return { role: "host", room: String(FIRST + SAMPLE[0] % WIDTH).padStart(4, "0"), playerCount };
-    }
-  };
-  var GROUP_INVITE = GroupInvite.resolve;
-  var Matchmaking = class _Matchmaking {
-    /** Read the same queue without joining it or exposing a player profile. */
-    static async checkOneToOneQueue({
-      url,
-      gameCode,
-      version,
-      mode = DEFAULT_MODE,
-      fetchImpl = globalThis.fetch,
-      signal,
-      timeoutMs = 5e3
-    }) {
-      const ENDPOINT = new URL(url);
-      if (!["ws:", "wss:"].includes(ENDPOINT.protocol) || ENDPOINT.username || ENDPOINT.password || typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
-        throw new TypeError("Invalid matchmaking queue probe");
-      }
-      ENDPOINT.protocol = ENDPOINT.protocol === "wss:" ? "https:" : "http:";
-      ENDPOINT.pathname = ENDPOINT.pathname.replace(/\/$/u, "") + "/status";
-      ENDPOINT.search = new URLSearchParams({ gameCode, version, mode }).toString();
-      ENDPOINT.hash = "";
-      signal?.throwIfAborted();
-      const TIMEOUT = AbortSignal.timeout(timeoutMs);
-      try {
-        const RESPONSE = await fetchImpl(ENDPOINT.href, {
-          cache: "no-store",
-          credentials: "omit",
-          redirect: "error",
-          signal: signal ? AbortSignal.any([signal, TIMEOUT]) : TIMEOUT
-        });
-        if (RESPONSE.ok) {
-          const { waiting: WAITING } = await RESPONSE.json();
-          signal?.throwIfAborted();
-          if (typeof WAITING === "boolean") {
-            return WAITING ? "waiting" : "empty";
-          }
-        }
-      } catch {
-      }
-      signal?.throwIfAborted();
-      return "unknown";
-    }
-    // Matchmaking only assigns an invite. The existing room owns signaling and WebRTC.
-    static findOneToOneRoom(options, ...args) {
-      return new MatchmakingRequest().open(options, ...args);
-    }
-    static async connectOneToOneMatch(options) {
-      const { matchId: MATCH_ID, ...INVITE } = await _Matchmaking.findOneToOneRoom(options);
-      const ROOM = await createNostrRoom({
-        ...options.roomOptions,
-        ...INVITE,
-        signal: options.signal
-      });
-      return { matchId: MATCH_ID, room: ROOM };
-    }
-  };
-  var CHECK_ONE_TO_ONE_QUEUE = Matchmaking.checkOneToOneQueue;
-  var FIND_ONE_TO_ONE_ROOM = Matchmaking.findOneToOneRoom;
-  var CONNECT_ONE_TO_ONE_MATCH = Matchmaking.connectOneToOneMatch;
-  var DEFAULT_MODE = "default";
-  var MatchmakingRequest = class {
-    #url;
-    #gameCode;
-    #version;
-    #mode;
-    #webSocketImpl;
-    #signal;
-    #waitTimeoutMs;
-    #onQueued;
-    open({
-      url,
-      gameCode,
-      version,
-      mode = DEFAULT_MODE,
-      WebSocketImpl: webSocketImpl = globalThis.WebSocket,
-      signal,
-      waitTimeoutMs = 1e5,
-      onQueued
-    }) {
-      const OWNER = this;
-      this.#url = url;
-      this.#gameCode = gameCode;
-      this.#version = version;
-      this.#mode = mode;
-      this.#webSocketImpl = webSocketImpl;
-      this.#signal = signal;
-      this.#waitTimeoutMs = waitTimeoutMs;
-      this.#onQueued = onQueued;
-      return new Promise((resolve, reject) => {
-        if (this.#signal?.aborted) {
-          reject(Object.assign(new Error("Matchmaking cancelled"), { code: "cancelled" }));
-          return;
-        }
-        const SOCKET = new this.#webSocketImpl(this.#url);
-        let assignment;
-        let closed = false;
-        const TIMER = setTimeout(() => stop("client-timeout"), this.#waitTimeoutMs);
-        function send(frame) {
-          try {
-            SOCKET.send(JSON.stringify(frame));
-          } catch {
-            stop("connection-closed");
-          }
-        }
-        function stop(reason, result) {
-          if (closed) {
-            return;
-          }
-          closed = true;
-          clearTimeout(TIMER);
-          OWNER.#signal?.removeEventListener("abort", abort);
-          if (result) {
-            resolve(result);
-          } else {
-            reject(Object.assign(new Error(`Matchmaking ended: ${reason}`), { code: reason }));
-          }
-          if (SOCKET.readyState < 2) {
-            SOCKET.close();
-          }
-        }
-        function abort() {
-          if (SOCKET.readyState === 1) {
-            send({ type: "cancel" });
-          }
-          stop("cancelled");
-        }
-        this.#signal?.addEventListener("abort", abort, { once: true });
-        SOCKET.addEventListener(
-          "open",
-          () => send({ type: "join", gameCode: this.#gameCode, version: this.#version, mode: this.#mode })
-        );
-        SOCKET.addEventListener("error", () => stop("unavailable"));
-        SOCKET.addEventListener("close", () => stop("connection-closed"));
-        SOCKET.addEventListener("message", (event) => {
-          if (closed || typeof event.data !== "string" || event.data.length > 2048) {
-            return;
-          }
-          let frame;
-          try {
-            frame = JSON.parse(event.data);
-          } catch {
-            stop("invalid-response");
-            return;
-          }
-          if (frame?.type === "queued" && !assignment) {
-            try {
-              (0, this.#onQueued)?.();
-            } catch {
-            }
-          } else if (frame?.type === "matched" && !assignment && typeof frame.matchId === "string" && frame.matchId.length > 0 && typeof frame.roomCode === "string" && /^[0-9]{4}$/.test(frame.roomCode) && typeof frame.namespace === "string" && frame.namespace === `${this.#gameCode}:match:${frame.matchId}` && ["host", "join"].includes(frame.role)) {
-            assignment = {
-              matchId: frame.matchId,
-              namespace: frame.namespace,
-              room: frame.roomCode,
-              role: frame.role,
-              version: this.#version
-            };
-            send({ type: "accept", matchId: frame.matchId });
-          } else if (frame?.type === "start" && assignment && frame.matchId === assignment.matchId) {
-            stop(null, assignment);
-          } else if (frame?.type === "ended") {
-            stop(frame.reason);
-          } else {
-            stop("invalid-response");
-          }
-        });
-      });
-    }
-  };
   var GuestProfileRules = class _GuestProfileRules {
     static cleanNickname(value) {
       if (typeof value !== "string" || value.length > 64) {
@@ -13450,12 +15105,12 @@
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         return null;
       }
-      const { displayId: ID2 } = value;
-      if (!_GuestProfileRules.isDisplayId(ID2)) {
+      const { displayId: ID } = value;
+      if (!_GuestProfileRules.isDisplayId(ID)) {
         return null;
       }
       const NICKNAME = _GuestProfileRules.cleanNickname(value.nickname);
-      return NICKNAME === null ? null : Object.freeze({ displayId: ID2, nickname: NICKNAME });
+      return NICKNAME === null ? null : Object.freeze({ displayId: ID, nickname: NICKNAME });
     }
     static browserStorage() {
       try {
@@ -15429,10 +17084,10 @@
           throw new TypeError("Plain records required");
         }
         result = {};
-        for (const KEY of this.#keysOf(value)) {
-          this.#normalize(KEY, depth + 1, seen, budget);
-          Object.defineProperty(result, KEY, {
-            value: this.#normalize(value[KEY], depth + 1, seen, budget),
+        for (const KEY2 of this.#keysOf(value)) {
+          this.#normalize(KEY2, depth + 1, seen, budget);
+          Object.defineProperty(result, KEY2, {
+            value: this.#normalize(value[KEY2], depth + 1, seen, budget),
             enumerable: true,
             writable: true,
             configurable: true
@@ -15615,9 +17270,9 @@
             byte(6);
             const KEYS = OWNER.#keysOf(v);
             length(KEYS.length);
-            for (const KEY of KEYS) {
-              write(KEY, depth + 1);
-              write(v[KEY], depth + 1);
+            for (const KEY2 of KEYS) {
+              write(KEY2, depth + 1);
+              write(v[KEY2], depth + 1);
             }
           }
           SEEN.delete(v);
@@ -15780,21 +17435,21 @@
           const OBJ = {};
           let previous;
           for (let i = 0; i < N; i++) {
-            const KEY = read(depth + 1);
-            if (typeof KEY !== "string" || i && KEY <= previous) {
+            const KEY2 = read(depth + 1);
+            if (typeof KEY2 !== "string" || i && KEY2 <= previous) {
               throw new TypeError("Noncanonical record key");
             }
-            if (KEY === "__proto__") {
-              Object.defineProperty(OBJ, KEY, {
+            if (KEY2 === "__proto__") {
+              Object.defineProperty(OBJ, KEY2, {
                 value: read(depth + 1),
                 enumerable: true,
                 writable: true,
                 configurable: true
               });
             } else {
-              OBJ[KEY] = read(depth + 1);
+              OBJ[KEY2] = read(depth + 1);
             }
-            previous = KEY;
+            previous = KEY2;
           }
           return OBJ;
         };
@@ -16507,33 +18162,33 @@
         if (KNOWN !== void 0) {
           return { [TAG]: "r", id: KNOWN };
         }
-        const ID2 = nextId++;
-        IDS.set(value, ID2);
+        const ID = nextId++;
+        IDS.set(value, ID);
         if (Array.isArray(value)) {
-          return { [TAG]: "a", id: ID2, items: value.map(encode) };
+          return { [TAG]: "a", id: ID, items: value.map(encode) };
         }
         if (value instanceof Map) {
           return {
             [TAG]: "m",
-            id: ID2,
+            id: ID,
             entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)])
           };
         }
         if (value instanceof Set) {
-          return { [TAG]: "s", id: ID2, items: Array.from(value, encode) };
+          return { [TAG]: "s", id: ID, items: Array.from(value, encode) };
         }
         if (!_GraphCodec.isPlainObject(value)) {
           throw new TypeError("State graph only encodes plain objects, arrays, Maps, Sets");
         }
         const SOURCE = transform ? transform(value) : value;
         const FIELDS = {};
-        for (const KEY of Object.keys(SOURCE).sort()) {
-          if (KEY === TAG) {
+        for (const KEY2 of Object.keys(SOURCE).sort()) {
+          if (KEY2 === TAG) {
             throw new TypeError('State graph field name "$" is reserved');
           }
-          FIELDS[KEY] = encode(SOURCE[KEY]);
+          FIELDS[KEY2] = encode(SOURCE[KEY2]);
         }
-        return { [TAG]: "o", id: ID2, fields: FIELDS };
+        return { [TAG]: "o", id: ID, fields: FIELDS };
       }
       return encode(root);
     }
@@ -16549,8 +18204,8 @@
         const VALUE_TAG = value[TAG];
         if (VALUE_TAG === void 0) {
           const OUT = {};
-          for (const KEY of Object.keys(value)) {
-            OUT[KEY] = decode(value[KEY]);
+          for (const KEY2 of Object.keys(value)) {
+            OUT[KEY2] = decode(value[KEY2]);
           }
           return OUT;
         }
@@ -16576,8 +18231,8 @@
           case "m": {
             const OUT = /* @__PURE__ */ new Map();
             NODES.set(value.id, OUT);
-            for (const [KEY, ENTRY] of value.entries) {
-              OUT.set(decode(KEY), decode(ENTRY));
+            for (const [KEY2, ENTRY] of value.entries) {
+              OUT.set(decode(KEY2), decode(ENTRY));
             }
             return OUT;
           }
@@ -16592,8 +18247,8 @@
           case "o": {
             const OUT = {};
             NODES.set(value.id, OUT);
-            for (const KEY of Object.keys(value.fields)) {
-              OUT[KEY] = decode(value.fields[KEY]);
+            for (const KEY2 of Object.keys(value.fields)) {
+              OUT[KEY2] = decode(value.fields[KEY2]);
             }
             return OUT;
           }
@@ -16629,8 +18284,8 @@
         return { path, a, b };
       }
       const KEYS = /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)]);
-      for (const KEY of [...KEYS].sort()) {
-        const DIFF = _ReplicaHarness.firstDiff(a[KEY], b[KEY], path ? path + "." + KEY : KEY);
+      for (const KEY2 of [...KEYS].sort()) {
+        const DIFF = _ReplicaHarness.firstDiff(a[KEY2], b[KEY2], path ? path + "." + KEY2 : KEY2);
         if (DIFF) {
           return DIFF;
         }
@@ -17780,12 +19435,12 @@
     #display = () => {
       this.#ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
       if (this.#state) {
-        for (const [I, ID2] of this.#state.players.entries()) {
-          this.#ctx.fillStyle = this.#state.activePlayers.includes(ID2) ? "#007c70" : "#7f888b";
+        for (const [I, ID] of this.#state.players.entries()) {
+          this.#ctx.fillStyle = this.#state.activePlayers.includes(ID) ? "#007c70" : "#7f888b";
           this.#ctx.beginPath();
-          this.#ctx.arc(this.#state.positions[ID2], 40 + I * 36, 12, 0, Math.PI * 2);
+          this.#ctx.arc(this.#state.positions[ID], 40 + I * 36, 12, 0, Math.PI * 2);
           this.#ctx.fill();
-          this.#ctx.fillText(ID2.slice(0, 8), 16, 45 + I * 36);
+          this.#ctx.fillText(ID.slice(0, 8), 16, 45 + I * 36);
         }
       }
       if (this.#session) {
@@ -17832,11 +19487,11 @@ ${this.#lastEvent}`;
             OWNER.#state.epoch = change.epoch;
             OWNER.#state.players = [...change.players];
             OWNER.#state.activePlayers = [...change.activePlayers ?? change.players];
-            for (const ID2 of change.joined) {
-              OWNER.#state.positions[ID2] = 100;
+            for (const ID of change.joined) {
+              OWNER.#state.positions[ID] = 100;
             }
-            for (const ID2 of change.left) {
-              delete OWNER.#state.positions[ID2];
+            for (const ID of change.left) {
+              delete OWNER.#state.positions[ID];
             }
           },
           step({ tick, inputs }) {
