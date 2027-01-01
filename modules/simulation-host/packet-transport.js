@@ -150,6 +150,7 @@ class SimulationPacketTransport {
         if (message.kind === 'packet') {
             try {
                 if (!this.#disposed && !STOPPED.has(this.#state)) {
+                    this.#route?.peerReady();
                     let first = true;
                     for (const LISTENER of [...this.#packets]) {
                         LISTENER(first ? message.bytes : message.bytes.slice());

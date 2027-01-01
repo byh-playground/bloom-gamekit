@@ -86,4 +86,4 @@ const link = bindSimulationPacketTransport({
 
 ### 전용 워커 채널
 
-양쪽이 같은 회차에 예약한 미사용 SCTP ID로 `WorkerPacketRoute.offer(pc, id, (channel, transfer) => host.send({ type: 'start', channel }, transfer))`를 호출합니다. 런타임은 받은 channel을 `createSimulationPacketTransport({ id, post, channel })`에 전달합니다. 전송을 지원하지 않으면 offer가 false를 반환하며 호출자가 channel 없이 시작합니다. 전용 채널이 양방향 응답을 확인하기 전과 닫힌 뒤에는 기존 브리지가 동작합니다. 경로가 바뀌면 패킷이 앞뒤로 바뀔 수 있어 순번을 검증하는 롤백 세션에서만 사용합니다. 새 회차는 새 ID로 열고 종료 시 transport.close()를 호출합니다.
+양쪽이 같은 회차에 예약한 미사용 SCTP ID로 `WorkerPacketRoute.offer(pc, id, (channel, transfer) => host.send({ type: 'start', channel }, transfer))`를 호출합니다. 런타임은 받은 channel을 `createSimulationPacketTransport({ id, post, channel })`에 전달합니다. 전송을 지원하지 않으면 offer가 false를 반환하며 호출자가 channel 없이 시작합니다. 상대가 보낸 첫 브리지 패킷 또는 전용 채널 탐색 신호를 받은 뒤 탐색을 시작합니다. 전용 채널이 양방향 응답을 확인하기 전과 닫힌 뒤에는 기존 브리지가 동작합니다. 경로가 바뀌면 패킷이 앞뒤로 바뀔 수 있어 순번을 검증하는 롤백 세션에서만 사용합니다. 새 회차는 새 ID로 열고 종료 시 transport.close()를 호출합니다.
