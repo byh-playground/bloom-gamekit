@@ -113,11 +113,11 @@ class SimulationConnection {
         }
     }
 
-    send = (command) => {
+    send = (command, transfer = []) => {
         if (this.#phase !== 'running') {
             return false;
         }
-        this.#port.postMessage({ kind: 'command', command });
+        this.#port.postMessage({ kind: 'command', command }, transfer);
         return true;
     };
     readFrame = (visit) => {
@@ -348,3 +348,5 @@ class SimulationHost {
 }
 const { createSimulationHost: CREATE_SIMULATION_HOST } = SimulationHost;
 export { CREATE_SIMULATION_HOST as createSimulationHost };
+
+export { WorkerPacketRoute } from './worker-packet-route.js';

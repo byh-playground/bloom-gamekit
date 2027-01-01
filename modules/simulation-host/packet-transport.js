@@ -1,3 +1,4 @@
+import { WorkerPacketRoute } from './worker-packet-route.js';
 const TYPE = 'gamekit-simulation-packet-v1';
 const DEFAULT_LIMIT = 1024 * 1024;
 const MESSAGE_LIMIT = 256;
@@ -46,6 +47,7 @@ class PacketProtocol {
 
 /** Worker-side rollback transport. Only byte/lifecycle messages cross this boundary. */
 class SimulationPacketTransport {
+    #route;
     #id;
     #post;
     #maxInFlightBytes;
@@ -57,18 +59,31 @@ class SimulationPacketTransport {
     #pendingBytes = 0;
     #disposed = false;
 
-    constructor({ id, post, maxInFlightBytes = DEFAULT_LIMIT } = {}) {
+    constructor({ id, post, channel, maxInFlightBytes = DEFAULT_LIMIT } = {}) {
         PacketProtocol.checkOptions(id, post, maxInFlightBytes);
         this.#id = id;
         this.#post = (message) => post(message);
         this.#maxInFlightBytes = maxInFlightBytes;
+        if (channel) {
+            this.#route = new WorkerPacketRoute(
+                channel,
+                (bytes) => {
+                    if (this.#state === 'open' && !this.#disposed) {
+                        for (const LISTENER of this.#packets) {
+                            LISTENER(bytes.slice());
+                        }
+                    }
+                },
+                maxInFlightBytes,
+            );
+        }
     }
 
     get state() {
         return this.#state;
     }
     get bufferedAmount() {
-        return this.#pendingBytes;
+        return this.#pendingBytes + (this.#route?.bufferedAmount ?? 0);
     }
     #changeState(nextState) {
         if (this.#state === nextState) {
@@ -95,6 +110,9 @@ class SimulationPacketTransport {
             this.#pendingBytes + BYTES.length > this.#maxInFlightBytes
         ) {
             return false;
+        }
+        if (this.#route?.send(BYTES)) {
+            return true;
         }
         const SEQ = ++this.#next;
         this.#pending.set(SEQ, BYTES.length);
@@ -161,6 +179,7 @@ class SimulationPacketTransport {
             return;
         }
         this.#disposed = true;
+        this.#route?.close();
         try {
             this.#post(PacketProtocol.frame(this.#id, 'release'));
         } finally {
