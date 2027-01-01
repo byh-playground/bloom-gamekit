@@ -75,6 +75,8 @@ const LOBBY = mountMultiplayerLobby({
 - `onMatch`는 실제 연결이 열린 뒤 한 번 호출됩니다. 2인은 `room.app`과 `room.transport`, 3~8인은 `room.transports`를 사용합니다. 게임이 끝나면 게임에서 `room.close()`를 호출하세요. `LOBBY.cancel()`은 현재 대기를 취소하거나 메뉴를 다시 표시합니다. `LOBBY.dispose()`는 대기와 주소 구독을 끝내고 로비만 제거합니다. 이미 게임에 넘긴 방은 두 메서드 모두 닫지 않습니다. 필요하면 `roomOptions`에 릴레이나 ICE 설정을 넣고 `onError`로 연결 실패를 관찰합니다.
 - 로컬에서 `npm run build` 후 `node modules/transport/tests/lobby.browser.mjs`를 실행하면 모바일 터치, 링크 복사·취소, 같은 탭 참가, 2인·3인 초대와 공개 매칭을 확인합니다. 로컬 신호 전달자와 WebSocket 서버를 쓰므로 외부 릴레이나 모바일 운영체제의 공유 창은 별도로 확인해야 합니다.
 
+기본 로비의 친구 초대는 공유창이 닫히고 게임이 보일 때만 접속합니다. 대기 중 화면을 떠나거나 오프라인이 되면 그 연결 시도를 닫고, 돌아오면 같은 링크로 다시 접속합니다. 링크와 역할은 탭의 sessionStorage에 저장합니다. 저장을 차단한 브라우저에서는 현재 문서 안의 복귀만 가능합니다. 새로고침해도 자동으로 공유하거나 복사하지 않습니다. 취소·만료·방 인계 시 대기 정보를 삭제합니다. 이 동작은 공개 매칭이나 시작된 경기의 재접속에는 적용하지 않습니다.
+
 ## 친구 초대 링크
 
 이미 전용 로비가 있는 게임은 아래 API로 초대만 연결할 수 있습니다. 링크를 만든 사람이 방장이고 링크를 연 사람이 참가자입니다. 공개 대기열을 거치지 않습니다.
@@ -82,8 +84,41 @@ const LOBBY = mountMultiplayerLobby({
 - `createInviteLink({ url, gameCode, version, mode, map, playerCount })`는 HTTP(S) 주소에서 쿼리와 기존 프래그먼트를 지우고 `#invite=` 뒤에 초대 정보를 넣습니다. `gameCode`, `mode`(기본 `default`)는 영문·숫자·밑줄·마침표·하이픈으로 1~48자이고 선택 항목 `map`은 같은 문자로 1~24자입니다. `version`은 더하기 기호를 포함해 1~64자입니다. 인원은 2~8명이며 기본 2명입니다.
 - `readInviteLink`는 일반 주소에는 `null`을 반환합니다. 다른 게임이나 잘못된 형식은 `invalid`, 버전 불일치는 `version`, 만료는 `expired` 오류 코드로 구분합니다. 접속 전 게임이 지원하는 모드와 맵인지 확인하세요. `expiresAt`은 밀리초 단위의 만료 시각입니다.
 - `shareInvite`는 공유가 끝나면 `shared`, 사용자가 닫으면 `cancelled`를 반환합니다. 시스템 공유를 사용할 수 없거나 `clipboardOnly: true`이면 복사를 시도합니다. 성공하면 `copied`, 권한이 없으면 `manual`입니다. 공유를 취소해도 방은 유지됩니다. 다시 공유할 때는 같은 초대 객체를 사용하세요.
-- `connectInvite`는 초대마다 새로 생성한 128비트 난수로 방의 이름 공간과 공통 `matchId`를 정합니다. 2인 방의 방장은 링크 생성부터 최대 5분, 참가자는 남은 시간 중 최대 25초를 초기 연결에 배정합니다. 2인은 반환된 방의 `room.opened`를 기다립니다. 3~8인은 모두 링크 생성 후 2분 안에 접속해야 하고 `connectInvite`가 연결된 그룹 방을 반환합니다. `roomOptions`에 릴레이나 ICE 설정을 넣을 수 있습니다. 연결하면 링크 만료 후에도 경기는 이어집니다. 새 초대를 만들기 전 기존 방을 닫고 새 AbortController를 준비하세요.
+- `connectInvite`는 초대마다 새로 생성한 128비트 난수로 방의 이름 공간과 공통 `matchId`를 정합니다. 2인 방의 양쪽 모두 링크 생성부터 5분 중 남은 시간을 초기 연결에 사용합니다. 2인은 반환된 방의 `room.opened`를 기다립니다. 3~8인은 모두 링크 생성 후 2분 안에 접속해야 하고 `connectInvite`가 연결된 그룹 방을 반환합니다. `roomOptions`에 릴레이나 ICE 설정을 넣을 수 있습니다. 연결하면 링크 만료 후에도 경기는 이어집니다. 새 초대를 만들기 전 기존 방을 닫고 새 AbortController를 준비하세요.
 - 링크는 먼저 접속할 상대에게만 보내세요. 링크 자체는 사용자 신원을 증명하지 않으며 Nostr의 방 신호는 공개됩니다. 비밀 정보는 담지 마세요. 링크 대신 네 자리 코드로 인원을 정할 때는 `groupInvite`와 `createNostrGroupRoom`을 사용합니다.
+
+### 자체 로비에서 초대 대기 복구
+
+기본 로비는 아래 절차를 자동으로 수행합니다. 자체 대기 화면에서는 한 번의 연결을 여는 `connectInvite` 대신 `InviteSession`이 연결 시도와 취소, 페이지 수명주기를 소유하도록 합니다.
+
+```js
+import { InviteSession, createInviteLink, readInviteLink } from '@gamekit/transport';
+
+const game = { gameCode: 'arena', version: '1.0.0' };
+const wait = new InviteSession({
+    ...game,
+    onReady(match, signal) {
+        // 자체 준비 단계가 있으면 signal이 중단될 때 해당 작업도 정리한다.
+        wait.complete();
+        enterMatch(match);
+    },
+    onStatus: showWaitState,
+    onError: showInviteError,
+});
+const invite = readInviteLink({ ...game, url: location.href }) ?? wait.restore(location.href);
+if (invite && invite.playerCount === 2 && invite.mode === 'default' && !invite.map) {
+    wait.begin(invite);
+}
+inviteButton.onclick = () => {
+    wait.begin(createInviteLink({ ...game, url: location.href }));
+    void wait.share();
+};
+cancelButton.onclick = () => wait.cancel();
+```
+
+- 최초 진입 때 주소를 정리하기 전에 명시된 링크를 먼저 확인하고, 없을 때만 `restore(url)`로 복원합니다. 잘못된 링크와 만료·버전 오류는 호출자가 처리합니다. 저장 범위는 탭·경로·게임·scope로 구분합니다. 여러 로비를 동시에 유지한다면 서로 다른 scope를 지정하세요.
+- `begin(invite)`은 원래 만료 시각까지 기다립니다. `share()`는 사용자 조작 안에서 호출하며 title, text, clipboardOnly와 반환값은 shareInvite와 같습니다. 상태 알림은 waiting, offline, retrying입니다. roomOptions로 신호 전달자와 ICE 설정을 지정할 수 있습니다.
+- 연결이 열리면 `onReady({ room, matchId }, signal)`을 호출합니다. 게임에 인계할 때 `complete()`를 호출하면 방을 유지하면서 복구 대기를 끝냅니다. 게임 자체의 시작 협상이 끊기면 인계 전에 `retry()`를 호출합니다. 방을 포기하거나 UI를 해제할 때는 `cancel()`을 호출합니다. 만료 시점은 재시도로 늘어나지 않습니다.
 
 ## 1:1 방 연결과 재연결 (`createNostrRoom`)
 

@@ -26,49 +26,62 @@ try {
     const ERRORS = [];
     PAGE.on('pageerror', (error) => ERRORS.push(error.message));
     await PAGE.goto('http://127.0.0.1:' + SERVER.address().port + '/modules/transport/tests/room-browser.html');
-    await PAGE.evaluate(
-        async ({ gameCode, endpoint }) => {
-            document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
-            document.body.replaceChildren();
-            const { mountMultiplayerLobby: MOUNT, createLocalSignaler: LOCAL } = await import('/dist/transport.js');
-            window.rooms = [];
-            window.lobbies = [];
-            window.errors = [];
-            window.connections = 0;
-            window.mount = (playerCount, url = location.href) => {
-                const ELEMENT = document.body.appendChild(document.createElement('div'));
-                const LOBBY = MOUNT({
-                    element: ELEMENT,
-                    url,
-                    gameCode,
-                    version: '1.0.1',
-                    playerCount,
-                    matchmakingUrl: endpoint + (playerCount > 2 ? '/group' : ''),
-                    roomOptions: {
-                        rtcConfig: { iceServers: [] },
-                        signalerFactory: (options) => {
-                            window.connections++;
-                            return LOCAL(options);
-                        },
-                    },
-                    onMatch: (value) => window.rooms.push(value),
-                    onError: (error) => window.errors.push(error.code),
-                });
-                window.lobbies.push(LOBBY);
-            };
-            window.resetLobby = () => {
-                for (const LOBBY of window.lobbies.splice(0)) {
-                    LOBBY.dispose();
-                }
-                for (const MATCH of window.rooms.splice(0)) {
-                    MATCH.room.close();
-                }
+    const MOUNT = (page = PAGE, initialUrl) =>
+        page.evaluate(
+            async ({ gameCode, endpoint, initialUrl }) => {
+                document.head.innerHTML = '<meta name="viewport" content="width=device-width, initial-scale=1">';
                 document.body.replaceChildren();
-            };
-            window.mount(2);
-        },
-        { gameCode: GAME, endpoint: 'ws://127.0.0.1:' + QUEUE.address().port },
-    );
+                const { mountMultiplayerLobby: MOUNT, createLocalSignaler: LOCAL } = await import('/dist/transport.js');
+                window.rooms = [];
+                window.lobbies = [];
+                window.errors = [];
+                window.connections = 0;
+                // Separate documents have separate visibility state. Their signaling
+                // runs on one local bus; all data channels still use actual WebRTC.
+                window.localSignaler = LOCAL;
+                window.setHidden = (hidden) => {
+                    Object.defineProperties(document, {
+                        hidden: { configurable: true, value: hidden },
+                        visibilityState: { configurable: true, value: hidden ? 'hidden' : 'visible' },
+                    });
+                    document.dispatchEvent(new Event('visibilitychange'));
+                };
+                window.mount = (playerCount, url = location.href) => {
+                    const ELEMENT = document.body.appendChild(document.createElement('div'));
+                    const LOBBY = MOUNT({
+                        element: ELEMENT,
+                        url,
+                        gameCode,
+                        version: '1.0.1',
+                        playerCount,
+                        matchmakingUrl: endpoint + (playerCount > 2 ? '/group' : ''),
+                        roomOptions: {
+                            rtcConfig: { iceServers: [] },
+                            signalerFactory: (options) => {
+                                window.connections++;
+                                window.lastSignal = options.signal;
+                                return window.parent.localSignaler(options);
+                            },
+                        },
+                        onMatch: (value) => window.rooms.push(value),
+                        onError: (error) => window.errors.push(error.code),
+                    });
+                    window.lobbies.push(LOBBY);
+                };
+                window.resetLobby = () => {
+                    for (const LOBBY of window.lobbies.splice(0)) {
+                        LOBBY.dispose();
+                    }
+                    for (const MATCH of window.rooms.splice(0)) {
+                        MATCH.room.close();
+                    }
+                    document.body.replaceChildren();
+                };
+                window.mount(2, initialUrl);
+            },
+            { gameCode: GAME, endpoint: 'ws://127.0.0.1:' + QUEUE.address().port, initialUrl },
+        );
+    await MOUNT();
     const CLICK = async (action, index = 0) =>
         PAGE.locator('[data-lobby-action="' + action + '"]')
             .nth(index)
@@ -166,9 +179,79 @@ try {
         }),
         [],
     );
+    // The share sheet can remain open without hiding the document. The
+    // host must restore its original link after reload without sharing again.
+    await PAGE.addInitScript(() => {
+        window.outgoing = [];
+        Object.defineProperties(navigator, {
+            share: {
+                value: ({ url }) =>
+                    new Promise((resolve) => {
+                        window.outgoing.push(url);
+                        window.releaseSheet = resolve;
+                    }),
+            },
+            clipboard: { value: { writeText: async (url) => window.outgoing.push(url) } },
+        });
+    });
+    const RELOAD = async () => {
+        await PAGE.reload();
+        await MOUNT();
+        assert.deepEqual(await PAGE.evaluate(() => window.outgoing), [], 'restoration never shares or copies');
+    };
+    await RELOAD();
+    await CLICK('invite');
+    const ORIGINAL = await PAGE.locator('[data-lobby-link]').inputValue();
+    assert.deepEqual(await PAGE.evaluate(() => window.outgoing), [ORIGINAL]);
+    assert.equal(await PAGE.evaluate(() => window.connections), 0);
+    await RELOAD();
+    assert.equal(await PAGE.locator('[data-lobby-link]').inputValue(), ORIGINAL);
+    await CLICK('cancel');
+    await RELOAD();
+    assert.ok(await PAGE.locator('[data-lobby-state="idle"]').isVisible(), 'cancellation survives reload');
+
+    await CLICK('invite');
+    const NEW_LINK = await PAGE.locator('[data-lobby-link]').inputValue();
+    assert.notEqual(NEW_LINK, ORIGINAL);
+    await PAGE.evaluate(async () => {
+        const FRAME = document.createElement('iframe');
+        FRAME.name = 'guest';
+        FRAME.src = location.href;
+        await new Promise((resolve) => {
+            FRAME.onload = resolve;
+            document.body.append(FRAME);
+        });
+    });
+    const GUEST = PAGE.frame({ name: 'guest' });
+    await MOUNT(GUEST, NEW_LINK);
+    await GUEST.waitForFunction(() => window.connections > 0);
+    assert.equal(await PAGE.evaluate(() => window.connections), 0, 'sharing host must not start early');
+    await GUEST.evaluate(() => window.setHidden(true));
+    await GUEST.waitForFunction(() => window.lastSignal.aborted);
+    await PAGE.evaluate(() => window.releaseSheet());
+    await PAGE.waitForFunction(() => window.connections > 0);
+    assert.equal(await PAGE.evaluate(() => window.rooms.length), 0, 'a hidden guest cannot start');
+    await GUEST.evaluate(() => window.setHidden(false));
+    for (const [TARGET, ROLE] of [
+        [PAGE, 'host'],
+        [GUEST, 'join'],
+    ]) {
+        await TARGET.waitForFunction(() => window.rooms.length === 1, null, { timeout: 18000 });
+        assert.deepEqual(
+            await TARGET.evaluate(() => {
+                const [MATCH] = window.rooms;
+                window.lobbies[0].dispose();
+                return [MATCH.room.role, MATCH.room.state, MATCH.matchId, window.errors];
+            }),
+            [ROLE, 'open', NEW_LINK.split('~').at(-1), []],
+        );
+    }
+    await RELOAD();
+    assert.ok(await PAGE.locator('[data-lobby-state="idle"]').isVisible(), 'a completed lobby stays closed');
+    assert.equal(admissions, 5, 'private retries do not join a public queue');
     assert.deepEqual(ERRORS, []);
     console.log(
-        'Mobile lobby: idle, copy, cancellation, invalid links, private and public WebRTC duels and groups passed.',
+        'Mobile lobby: mobile share, foreground return, reload, cancellation, invalid links, private and public WebRTC duels and groups passed.',
     );
 } finally {
     await BROWSER.close();

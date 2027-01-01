@@ -81,6 +81,7 @@ jobs:
                       export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)"
                       timeout 180s node modules/transport/scripts/dynamic-room-browser.mjs --fixed-only
                       timeout 45s node modules/transport/tests/group-departure.browser.mjs
+                      timeout 60s node modules/transport/tests/lobby.browser.mjs
                   fi
             - name: Verify availability with delayed mesh edges when changed
               shell: bash

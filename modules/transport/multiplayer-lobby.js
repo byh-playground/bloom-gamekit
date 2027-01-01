@@ -1,4 +1,5 @@
-import { InviteLink, createInviteLink, readInviteLink, connectInvite, shareInvite } from './invite-link.js';
+import { InviteSession } from './invite-session.js';
+import { InviteLink, createInviteLink, readInviteLink } from './invite-link.js';
 import { connectOneToOneMatch } from './matchmaking.js';
 import { findGroupRoom } from './group-matchmaking.js';
 import { createNostrGroupRoom } from './group-room.js';
@@ -111,6 +112,7 @@ class MultiplayerLobby {
     #onError;
     #request;
     #invite;
+    #session;
     #clock;
     #view;
     #handedOff = false;
@@ -146,30 +148,51 @@ class MultiplayerLobby {
         this.#onMatch = onMatch;
         this.#onError = onError;
         this.#panel = new LobbyPanel(element, this.#action);
-        this.cancel();
         this.#view = element.ownerDocument.defaultView;
+        this.#session = new InviteSession({
+            view: this.#view,
+            gameCode,
+            version,
+            roomOptions,
+            scope: JSON.stringify([mode, map, playerCount]),
+            onReady: (match) => this.#handoff(match),
+            onError: (error) => this.#error(error),
+            onStatus: (state) => {
+                if (state === 'offline') {
+                    this.#panel.status('인터넷에 연결되면 같은 방에 다시 접속해요.');
+                }
+                if (state === 'retrying') {
+                    this.#panel.status('친구의 방에 다시 연결하고 있어요.');
+                }
+                if (state === 'waiting') {
+                    this.#panel.status('모두 게임 화면에 돌아오면 시작해요.');
+                }
+            },
+        });
+        this.cancel();
         this.#view.addEventListener('hashchange', this.#hashChange);
-        this.#incoming(url);
+        this.#incoming(url, true);
     }
 
     #hashChange = (event) => this.#incoming(event.newURL);
 
-    #incoming(url) {
+    #incoming(url, initial = false) {
         const GAME = this.#game;
         try {
             // Capture the original URL even if another router has already consumed it.
             const HASH = new URL(url).hash;
-            if (!/^#invite(?:=|$)/.test(HASH)) {
+            const FROM_LINK = /^#invite(?:=|$)/.test(HASH);
+            if (!FROM_LINK && (!initial || HASH)) {
                 return;
             }
             const { location: LOCATION, history: HISTORY } = this.#view;
-            if (LOCATION.hash === HASH) {
+            if (FROM_LINK && LOCATION.hash === HASH) {
                 HISTORY.replaceState(HISTORY.state, '', LOCATION.href.split('#')[0]);
             }
             if (this.#request || this.#handedOff || this.#disposed) {
                 return;
             }
-            const INVITE = readInviteLink({ url, ...GAME });
+            const INVITE = FROM_LINK ? readInviteLink({ url, ...GAME }) : this.#session.restore(url);
             if (INVITE) {
                 if (INVITE.mode !== GAME.mode || INVITE.map !== GAME.map || INVITE.playerCount !== GAME.playerCount) {
                     throw Object.assign(new Error('Incompatible invite'), { code: 'incompatible' });
@@ -210,13 +233,13 @@ class MultiplayerLobby {
             return;
         }
         try {
-            const RESULT = await shareInvite({ invite: INVITE, clipboardOnly });
+            const RESULT = await this.#session.share({ clipboardOnly });
             if (this.#invite !== INVITE) {
                 return;
             }
             this.#panel.status(
                 {
-                    shared: '친구가 링크를 열면 시작합니다.',
+                    shared: '모두 게임 화면에 돌아오면 시작해요.',
                     copied: '링크를 복사했어요. 친구에게 보내세요.',
                     manual: '아래 링크를 선택해 친구에게 보내세요.',
                     cancelled: '공유를 취소했어요. 초대 링크는 아직 유효해요.',
@@ -248,16 +271,16 @@ class MultiplayerLobby {
                 if (this.#request !== REQUEST) {
                     return;
                 }
-                if (LEFT <= 0) {
-                    this.#error(Object.assign(new Error('Invite expired'), { code: 'expired' }));
-                } else {
+                if (LEFT > 0) {
                     this.#panel.countdown(LEFT);
                 }
             };
             this.#clock = setInterval(COUNTDOWN, 1000);
             COUNTDOWN();
+            this.#session.begin(invite);
+        } else {
+            this.#connect(REQUEST);
         }
-        this.#connect(REQUEST, invite);
     }
 
     async #publicMatch(signal) {
@@ -287,12 +310,10 @@ class MultiplayerLobby {
         return { room: ROOM, matchId: ASSIGNMENT.matchId };
     }
 
-    async #connect(request, invite) {
+    async #connect(request) {
         const SIGNAL = request.signal;
         try {
-            const MATCH = invite
-                ? await connectInvite({ invite, signal: SIGNAL, roomOptions: this.#roomOptions })
-                : await this.#publicMatch(SIGNAL);
+            const MATCH = await this.#publicMatch(SIGNAL);
             if (this.#game.playerCount === 2) {
                 await MATCH.room.opened;
             }
@@ -300,22 +321,30 @@ class MultiplayerLobby {
                 MATCH.room.close();
                 return;
             }
-            this.#reset();
-            this.#handedOff = true;
-            this.#panel.show('connected', '연결됐어요.');
-            try {
-                this.#onMatch({ ...MATCH, ...this.#game });
-            } catch (error) {
-                MATCH.room.close();
-                this.#error(error);
-            }
+            this.#handoff(MATCH);
         } catch (error) {
             if (this.#request === request) {
                 this.#error(error);
             }
         }
     }
-    #reset() {
+    #handoff(match) {
+        this.#reset(true);
+        this.#handedOff = true;
+        this.#panel.show('connected', '연결됐어요.');
+        try {
+            this.#onMatch({ ...match, ...this.#game });
+        } catch (error) {
+            match.room.close();
+            this.#error(error);
+        }
+    }
+    #reset(handedOff = false) {
+        if (handedOff) {
+            this.#session.complete();
+        } else {
+            this.#session.cancel();
+        }
         clearInterval(this.#clock);
         const REQUEST = this.#request;
         this.#request = null;

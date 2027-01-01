@@ -4,7 +4,6 @@ import { createNostrRoom } from './room.js';
 
 const LIFETIME_MS = 300_000;
 const GROUP_LIFETIME_MS = 120_000;
-const GUEST_WAIT_MS = 25_000;
 const CLOCK_SKEW_MS = 60_000;
 const KEY = /^[a-zA-Z0-9_.-]{1,48}$/;
 const MAP_ID = /^[a-zA-Z0-9_.-]{1,24}$/;
@@ -152,7 +151,7 @@ export class InviteLink {
                       ...OPTIONS,
                       version: BUILD,
                       collisionCheckMs: 0,
-                      timeoutMs: ROLE === 'host' ? LEFT : Math.min(LEFT, GUEST_WAIT_MS),
+                      timeoutMs: LEFT,
                   });
         return { room: ROOM, matchId: NONCE };
     }
