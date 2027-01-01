@@ -419,6 +419,7 @@ var WorkerPacketRoute = class {
   }
   #channel;
   #ready = false;
+  #seen = false;
   #next = 0;
   #onPacket;
   #limit;
@@ -432,6 +433,7 @@ var WorkerPacketRoute = class {
     channel.onmessage = ({ data }) => {
       if (data === "probe") {
         this.#write("ack");
+        this.peerReady();
       } else if (data === "ack") {
         this.#ready = true;
       } else if (data instanceof ArrayBuffer && data.byteLength && data.byteLength <= limit) {
@@ -440,7 +442,14 @@ var WorkerPacketRoute = class {
     };
     channel.onclose = channel.onerror = () => this.close();
     channel.onopen = () => this.#probe();
-    this.#probe();
+  }
+  // A negotiated SCTP stream may open locally before the peer creates
+  // its matching ID. An early write can reset that stream permanently.
+  peerReady() {
+    if (!this.#seen) {
+      this.#seen = true;
+      this.#probe();
+    }
   }
   get active() {
     return this.#ready && this.#channel.readyState === "open";
@@ -461,7 +470,7 @@ var WorkerPacketRoute = class {
     }
   }
   #probe() {
-    if (this.#channel?.readyState === "open" && performance.now() >= this.#next) {
+    if (this.#seen && this.#channel?.readyState === "open" && performance.now() >= this.#next) {
       this.#next = performance.now() + 250;
       this.#write("probe");
     }
@@ -623,6 +632,7 @@ var SimulationPacketTransport = class {
     if (message.kind === "packet") {
       try {
         if (!this.#disposed && !STOPPED.has(this.#state)) {
+          this.#route?.peerReady();
           let first = true;
           for (const LISTENER of [...this.#packets]) {
             LISTENER(first ? message.bytes : message.bytes.slice());

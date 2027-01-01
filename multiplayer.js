@@ -5163,7 +5163,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.88.0";
+var VERSION = "0.88.1";
 
 // modules/_rollback-shared/protocol.js
 var RollbackSharedProtocol = class _RollbackSharedProtocol {
