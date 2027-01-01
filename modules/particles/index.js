@@ -1,13 +1,12 @@
-// Particles: 표현 전용 GPU 파티클·트레일 모듈.
+// Particles: 표현 전용 GPU 파티클·트레일과 직접 그리는 입자의 바닥 충돌.
 //
 // 경계 (재사용 전제, 2026-12-23 사용자 확정 포함):
-// - 계산은 GPU다. 파티클은 롤백 정밀도가 중요하지 않은 항목이라 성능을 우선한다.
+// - ParticleSystem의 계산은 GPU다. 파티클은 롤백 정밀도가 중요하지 않은 항목이라 성능을 우선한다.
 //   스폰 파라미터(원점·속도·수명·색 등)를 데이터 텍스처에 한 번 쓰고,
 //   정점 셰이더가 시간 기반 해석식으로 위치를 계산한다. 프레임마다 CPU
 //   시뮬레이션·인스턴스 업로드가 없고, 스폰할 때만 텍셀 영역을 부분 업로드한다.
 // - 그래서 운동은 닫힌 형태만 된다: 등가속(중력) + 지수 항력 + 씨앗 흔들림.
-//   충돌·파티클 간 상호작용·중간 힘 변경은 없다. 그게 필요하면 게임이
-//   짧은 수명 버스트를 다시 뿌리는 방식으로 근사한다.
+//   바닥과 충돌해야 하는 입자는 별도 ParticleFloor로 호출자가 소유한 좌표를 갱신한다.
 // - 시뮬레이션·결정론에 닿지 않는다. 시간은 호출자가 update(dtMs)로 넘기는
 //   표현 시간 누적이며, 멈추고 싶으면 update를 멈추면 된다(객체 단위
 //   히트스톱은 juice 몫이고 이 모듈의 시간과 무관하다).
@@ -71,6 +70,158 @@ class Particles {
 }
 const SCREEN_VIEW_INTO = Particles.screenViewInto;
 export { SCREEN_VIEW_INTO as screenViewInto };
+
+/**
+ * 표현용 월드 좌표의 수평 바닥. +Y가 위, 위치 단위와 초 기준 속도·중력을 사용한다.
+ * GPU ParticleSystem의 슬롯을 읽거나 변경하지 않는다.
+ */
+export class ParticleFloor {
+    #height;
+    #contains;
+    #friction;
+    #restitution;
+
+    constructor({ height = 0, contains, friction = 0.3, restitution = 0.4 } = {}) {
+        this.#height = Particles.finite(height, 'height');
+        if (contains !== undefined && typeof contains !== 'function') {
+            throw new TypeError('contains must be a function');
+        }
+        this.#contains = contains;
+        this.#friction = ParticleFloor.#ratio(friction, 'friction');
+        this.#restitution = ParticleFloor.#ratio(restitution, 'restitution');
+    }
+
+    static #ratio(value, name) {
+        if (Particles.nonNegative(value, name) > 1) {
+            throw new RangeError(name + ' must be at most one');
+        }
+        return value;
+    }
+
+    // v' = -drag * v - gravity. 구간을 나누어도 접촉 전후의 비행 시간이 보존된다.
+    static #travel(time, drag) {
+        return drag === 0 ? time : -Math.expm1(-drag * time) / drag;
+    }
+
+    static #drop(time, drag, travel) {
+        return drag * time < 1e-6 ? time * time * (0.5 - (drag * time) / 6) : (time - travel) / drag;
+    }
+
+    static #fly(p, time, gravity, drag) {
+        const D = ParticleFloor.#travel(time, drag);
+        const DECAY = Math.exp(-drag * time);
+        p.x += p.vx * D;
+        p.y += p.vy * D - gravity * ParticleFloor.#drop(time, drag, D);
+        p.z += p.vz * D;
+        p.vx *= DECAY;
+        p.vy = p.vy * DECAY - gravity * D;
+        p.vz *= DECAY;
+    }
+
+    // 하강 중 높이가 처음 0이 되는 시각을 찾는다. 바닥 자체에서 위로 출발한 경우도 포함한다.
+    static #landing(distance, vy, gravity, drag, time) {
+        if (distance === 0 && vy <= 0) {
+            return 0;
+        }
+        let lo = 0;
+        let hi = time;
+        for (let i = 0; i < 24; i++) {
+            const MID = (lo + hi) / 2;
+            const D = ParticleFloor.#travel(MID, drag);
+            if (distance + vy * D > gravity * ParticleFloor.#drop(MID, drag, D)) {
+                lo = MID;
+            } else {
+                hi = MID;
+            }
+        }
+        return hi;
+    }
+
+    /**
+     * p의 x/y/z, vx/vy/vz를 제자리에서 갱신한다. gravity는 아래 방향 크기, drag는 초당 항력.
+     * dtMs 구간에서 바닥에 부딪히면 true, 이미 멈췄거나 발판 밖으로 떨어지면 false.
+     */
+    step(p, dtMs) {
+        let remaining = Particles.nonNegative(dtMs, 'dtMs') / 1000;
+        const GRAVITY = Particles.nonNegative(p.gravity ?? 9.81, 'gravity');
+        const DRAG = Particles.nonNegative(p.drag ?? 0, 'drag');
+        const FRICTION = ParticleFloor.#ratio(p.friction ?? this.#friction, 'friction');
+        const BOUNCE = ParticleFloor.#ratio(p.restitution ?? this.#restitution, 'restitution');
+        Particles.finite(p.x, 'x');
+        Particles.finite(p.y, 'y');
+        Particles.finite(p.z, 'z');
+        Particles.finite(p.vx, 'vx');
+        Particles.finite(p.vy, 'vy');
+        Particles.finite(p.vz, 'vz');
+
+        let impacts = 0;
+        while (remaining > 0) {
+            const HEIGHT = p.y - this.#height;
+            if (HEIGHT === 0 && p.vy === 0 && (!this.#contains || this.#contains(p.x, p.z))) {
+                this.#slide(p, remaining, GRAVITY, DRAG, FRICTION);
+                break;
+            }
+            const D = ParticleFloor.#travel(remaining, DRAG);
+            if (HEIGHT < 0 || HEIGHT + p.vy * D > GRAVITY * ParticleFloor.#drop(remaining, DRAG, D)) {
+                ParticleFloor.#fly(p, remaining, GRAVITY, DRAG);
+                break;
+            }
+            const TIME = ParticleFloor.#landing(HEIGHT, p.vy, GRAVITY, DRAG, remaining);
+            ParticleFloor.#fly(p, TIME, GRAVITY, DRAG);
+            remaining -= TIME;
+            if (this.#contains && !this.#contains(p.x, p.z)) {
+                ParticleFloor.#fly(p, remaining, GRAVITY, DRAG);
+                break;
+            }
+            p.y = this.#height;
+            p.vy *= -BOUNCE;
+            p.vx *= 1 - FRICTION;
+            p.vz *= 1 - FRICTION;
+            impacts++;
+            // 1/120초보다 짧은 재도약은 미끄러짐으로 전환한다. 큰 시간 점프에서도 유한 비용을 지킨다.
+            if (p.vy <= GRAVITY / 240 || impacts >= 64) {
+                p.vy = 0;
+            }
+        }
+        return impacts > 0;
+    }
+
+    #slide(p, time, gravity, drag, friction) {
+        const SPEED = Math.hypot(p.vx, p.vz);
+        if (SPEED === 0) {
+            return;
+        }
+        const DECEL = friction * gravity;
+        const STOP = DECEL === 0 ? Infinity : drag === 0 ? SPEED / DECEL : Math.log1p((drag * SPEED) / DECEL) / drag;
+        let duration = Math.min(time, STOP);
+        let d = ParticleFloor.#travel(duration, drag);
+        let travel = d - (DECEL * ParticleFloor.#drop(duration, drag, d)) / SPEED;
+        const EXIT = this.#contains && !this.#contains(p.x + p.vx * travel, p.z + p.vz * travel);
+        if (EXIT) {
+            let lo = 0;
+            for (let i = 0; i < 24; i++) {
+                const MID = (lo + duration) / 2;
+                const FACTOR = ParticleFloor.#travel(MID, drag);
+                const STEP = FACTOR - (DECEL * ParticleFloor.#drop(MID, drag, FACTOR)) / SPEED;
+                if (this.#contains(p.x + p.vx * STEP, p.z + p.vz * STEP)) {
+                    lo = MID;
+                } else {
+                    duration = MID;
+                    travel = STEP;
+                    d = FACTOR;
+                }
+            }
+        }
+        p.x += p.vx * travel;
+        p.z += p.vz * travel;
+        const SCALE = duration >= STOP ? 0 : Math.max(0, Math.exp(-drag * duration) - (DECEL * d) / SPEED);
+        p.vx *= SCALE;
+        p.vz *= SCALE;
+        if (EXIT) {
+            ParticleFloor.#fly(p, time - duration, gravity, drag);
+        }
+    }
+}
 
 const SHAPES = Object.freeze({ circle: 0, spark: 1, square: 2, ring: 3 });
 const BLENDS = Object.freeze({ alpha: 0, additive: 1 });
