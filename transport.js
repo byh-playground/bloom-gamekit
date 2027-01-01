@@ -4007,7 +4007,6 @@ var NostrRoom = class {
 // modules/transport/invite-link.js
 var LIFETIME_MS = 3e5;
 var GROUP_LIFETIME_MS = 12e4;
-var GUEST_WAIT_MS = 25e3;
 var CLOCK_SKEW_MS = 6e4;
 var KEY = /^[a-zA-Z0-9_.-]{1,48}$/;
 var MAP_ID = /^[a-zA-Z0-9_.-]{1,24}$/;
@@ -4120,7 +4119,7 @@ var InviteLink = class _InviteLink {
       ...OPTIONS,
       version: BUILD,
       collisionCheckMs: 0,
-      timeoutMs: ROLE === "host" ? LEFT : Math.min(LEFT, GUEST_WAIT_MS)
+      timeoutMs: LEFT
     });
     return { room: ROOM, matchId: NONCE };
   }
@@ -4151,6 +4150,268 @@ var CREATE_INVITE_LINK = InviteLink.issue;
 var READ_INVITE_LINK = InviteLink.read;
 var CONNECT_INVITE = InviteLink.connect;
 var SHARE_INVITE = InviteLink.share;
+
+// modules/transport/invite-session.js
+var InviteSession = class {
+  #view;
+  #key;
+  #game;
+  #version;
+  #options;
+  #ready;
+  #error;
+  #status;
+  #invite;
+  #listeners;
+  #attempt;
+  #sharing = false;
+  #suspended = false;
+  #expiry;
+  #retry;
+  #delay = 500;
+  constructor({
+    gameCode,
+    version,
+    scope = "default",
+    view = globalThis.window,
+    roomOptions,
+    onReady,
+    onError,
+    onStatus
+  }) {
+    InviteLink.validate({ gameCode, version, mode: "default", playerCount: 2 });
+    if (!view?.document || typeof onReady !== "function" || typeof onError !== "function" || onStatus !== void 0 && typeof onStatus !== "function") {
+      throw new TypeError("Invalid invite session");
+    }
+    this.#view = view;
+    this.#game = gameCode;
+    this.#version = version;
+    this.#key = JSON.stringify(["gamekit.invite", view.location.pathname, gameCode, scope]);
+    this.#options = roomOptions;
+    this.#ready = onReady;
+    this.#error = onError;
+    this.#status = onStatus;
+  }
+  // Persist only a validated fragment, never the destination or a live room.
+  #remember(invite) {
+    try {
+      if (invite) {
+        this.#view.sessionStorage.setItem(
+          this.#key,
+          JSON.stringify({ role: invite.role, hash: new URL(invite.url).hash })
+        );
+      } else {
+        this.#view.sessionStorage.removeItem(this.#key);
+      }
+    } catch {
+    }
+  }
+  /** Consume a saved wait on initial load only. Explicit links use readInviteLink. */
+  restore(url) {
+    if (this.#invite) {
+      return null;
+    }
+    let saved;
+    try {
+      saved = JSON.parse(this.#view.sessionStorage.getItem(this.#key));
+    } catch {
+      this.#remember(null);
+    }
+    if (!saved) {
+      return null;
+    }
+    this.#remember(null);
+    const PAGE = InviteLink.page(url);
+    if (PAGE.hash || !["host", "join"].includes(saved.role) || typeof saved.hash !== "string" || !saved.hash.startsWith("#invite=")) {
+      return null;
+    }
+    PAGE.search = "";
+    PAGE.hash = saved.hash;
+    return InviteLink.parse(PAGE, this.#game, this.#version, saved.role);
+  }
+  /** Begin waiting. Call share() in the same gesture if issuing a link. */
+  begin(invite) {
+    if (this.#invite) {
+      throw new Error("An invitation is already pending");
+    }
+    if (!["host", "join"].includes(invite?.role)) {
+      InviteLink.fail();
+    }
+    const PAGE = InviteLink.page(invite.url);
+    const PENDING = InviteLink.parse(PAGE, this.#game, this.#version, invite.role);
+    this.#invite = PENDING;
+    this.#remember(PENDING);
+    const SIGNAL = (this.#listeners = new AbortController()).signal;
+    const VIEW = this.#view;
+    VIEW.document.addEventListener("visibilitychange", this.#sync, { signal: SIGNAL });
+    VIEW.document.addEventListener("freeze", this.#suspend, { signal: SIGNAL });
+    VIEW.document.addEventListener("resume", this.#resume, { signal: SIGNAL });
+    VIEW.addEventListener("pagehide", this.#suspend, { signal: SIGNAL });
+    VIEW.addEventListener("pageshow", this.#resume, { signal: SIGNAL });
+    VIEW.addEventListener("online", this.#sync, { signal: SIGNAL });
+    VIEW.addEventListener("offline", this.#sync, { signal: SIGNAL });
+    this.#deadline();
+    queueMicrotask(this.#sync);
+  }
+  #deadline = () => {
+    if (!this.#invite) {
+      return;
+    }
+    const LEFT = this.#invite.expiresAt - Date.now();
+    if (LEFT > 0) {
+      this.#expiry = setTimeout(this.#deadline, LEFT);
+    } else {
+      this.#fail(Object.assign(new Error("Invite expired"), { code: "expired" }));
+    }
+  };
+  #suspend = () => {
+    this.#suspended = true;
+    this.#sync();
+  };
+  #resume = () => {
+    this.#suspended = false;
+    this.#sync();
+  };
+  #stopAttempt() {
+    const ATTEMPT = this.#attempt;
+    this.#attempt = null;
+    ATTEMPT?.abort();
+  }
+  #sync = () => {
+    const INVITE = this.#invite;
+    if (!INVITE) {
+      return;
+    }
+    if (Date.now() >= INVITE.expiresAt) {
+      return this.#deadline();
+    }
+    const OFFLINE = this.#view.navigator.onLine === false;
+    if (this.#suspended || this.#view.document.hidden || this.#sharing || OFFLINE) {
+      clearTimeout(this.#retry);
+      this.#retry = void 0;
+      this.#stopAttempt();
+      if (OFFLINE) {
+        this.#status?.("offline");
+      }
+      return;
+    }
+    if (this.#attempt || this.#retry !== void 0) {
+      return;
+    }
+    const ATTEMPT = new AbortController();
+    this.#attempt = ATTEMPT;
+    this.#status?.("waiting");
+    this.#connect(INVITE, ATTEMPT);
+  };
+  async #connect(invite, attempt) {
+    let match;
+    try {
+      match = await InviteLink.connect({ invite, signal: attempt.signal, roomOptions: this.#options });
+      const ROOM = match.room;
+      if (this.#attempt !== attempt) {
+        ROOM.close();
+        return;
+      }
+      if (invite.playerCount === 2) {
+        const UNSUBSCRIBE = ROOM.subscribe((event) => {
+          if (this.#attempt === attempt && event.type === "attempt-failed") {
+            ROOM.reconnect({ newPeer: true, reason: "invite-return" });
+          }
+        });
+        try {
+          await ROOM.opened;
+        } finally {
+          UNSUBSCRIBE();
+        }
+      }
+    } catch (error) {
+      if (this.#attempt !== attempt) {
+        return;
+      }
+      if (["invalid", "expired", "version", "version-mismatch", "incompatible"].includes(error.code) || error instanceof TypeError || error instanceof RangeError) {
+        this.#fail(error);
+      } else {
+        this.retry();
+      }
+      return;
+    }
+    this.#sync();
+    if (this.#attempt !== attempt) {
+      match.room.close();
+      return;
+    }
+    try {
+      this.#ready(match, attempt.signal);
+    } catch (error) {
+      match.room.close();
+      if (this.#attempt === attempt) {
+        this.#fail(error);
+      }
+    }
+  }
+  /** Retry a dropped room during game-specific pre-start negotiation. */
+  retry() {
+    if (!this.#attempt) {
+      return;
+    }
+    this.#stopAttempt();
+    this.#retry = setTimeout(() => {
+      this.#retry = void 0;
+      this.#sync();
+    }, this.#delay);
+    this.#delay = Math.min(4e3, this.#delay * 2);
+    this.#status?.("retrying");
+  }
+  async share({ title, text, clipboardOnly = false } = {}) {
+    const INVITE = this.#invite;
+    if (this.#sharing) {
+      return "cancelled";
+    }
+    if (INVITE?.role !== "host") {
+      InviteLink.fail();
+    }
+    const NATIVE = !clipboardOnly && !!globalThis.navigator?.share;
+    if (NATIVE) {
+      this.#sharing = true;
+      this.#sync();
+    }
+    try {
+      return await InviteLink.share({ invite: INVITE, title, text, clipboardOnly });
+    } finally {
+      if (NATIVE && this.#invite === INVITE) {
+        this.#sharing = false;
+        this.#sync();
+      }
+    }
+  }
+  #fail(error) {
+    this.cancel();
+    this.#error(error);
+  }
+  #clear() {
+    if (!this.#invite) {
+      return;
+    }
+    this.#invite = null;
+    this.#listeners.abort();
+    this.#remember(null);
+    clearTimeout(this.#expiry);
+    clearTimeout(this.#retry);
+    this.#retry = void 0;
+    this.#delay = 500;
+    this.#sharing = this.#suspended = false;
+  }
+  /** Release the established room to the game without aborting its signal. */
+  complete() {
+    this.#clear();
+    this.#attempt = null;
+  }
+  /** Cancel the pending wait. Safe after handoff. */
+  cancel() {
+    this.#clear();
+    this.#stopAttempt();
+  }
+};
 
 // modules/transport/matchmaking.js
 var Matchmaking = class _Matchmaking {
@@ -4617,6 +4878,7 @@ var MultiplayerLobby = class _MultiplayerLobby {
   #onError;
   #request;
   #invite;
+  #session;
   #clock;
   #view;
   #handedOff = false;
@@ -4645,27 +4907,48 @@ var MultiplayerLobby = class _MultiplayerLobby {
     this.#onMatch = onMatch;
     this.#onError = onError;
     this.#panel = new LobbyPanel(element, this.#action);
-    this.cancel();
     this.#view = element.ownerDocument.defaultView;
+    this.#session = new InviteSession({
+      view: this.#view,
+      gameCode,
+      version,
+      roomOptions,
+      scope: JSON.stringify([mode, map, playerCount]),
+      onReady: (match) => this.#handoff(match),
+      onError: (error) => this.#error(error),
+      onStatus: (state) => {
+        if (state === "offline") {
+          this.#panel.status("인터넷에 연결되면 같은 방에 다시 접속해요.");
+        }
+        if (state === "retrying") {
+          this.#panel.status("친구의 방에 다시 연결하고 있어요.");
+        }
+        if (state === "waiting") {
+          this.#panel.status("모두 게임 화면에 돌아오면 시작해요.");
+        }
+      }
+    });
+    this.cancel();
     this.#view.addEventListener("hashchange", this.#hashChange);
-    this.#incoming(url);
+    this.#incoming(url, true);
   }
   #hashChange = (event) => this.#incoming(event.newURL);
-  #incoming(url) {
+  #incoming(url, initial = false) {
     const GAME = this.#game;
     try {
       const HASH = new URL(url).hash;
-      if (!/^#invite(?:=|$)/.test(HASH)) {
+      const FROM_LINK = /^#invite(?:=|$)/.test(HASH);
+      if (!FROM_LINK && (!initial || HASH)) {
         return;
       }
       const { location: LOCATION, history: HISTORY } = this.#view;
-      if (LOCATION.hash === HASH) {
+      if (FROM_LINK && LOCATION.hash === HASH) {
         HISTORY.replaceState(HISTORY.state, "", LOCATION.href.split("#")[0]);
       }
       if (this.#request || this.#handedOff || this.#disposed) {
         return;
       }
-      const INVITE = READ_INVITE_LINK({ url, ...GAME });
+      const INVITE = FROM_LINK ? READ_INVITE_LINK({ url, ...GAME }) : this.#session.restore(url);
       if (INVITE) {
         if (INVITE.mode !== GAME.mode || INVITE.map !== GAME.map || INVITE.playerCount !== GAME.playerCount) {
           throw Object.assign(new Error("Incompatible invite"), { code: "incompatible" });
@@ -4704,13 +4987,13 @@ var MultiplayerLobby = class _MultiplayerLobby {
       return;
     }
     try {
-      const RESULT = await SHARE_INVITE({ invite: INVITE, clipboardOnly });
+      const RESULT = await this.#session.share({ clipboardOnly });
       if (this.#invite !== INVITE) {
         return;
       }
       this.#panel.status(
         {
-          shared: "친구가 링크를 열면 시작합니다.",
+          shared: "모두 게임 화면에 돌아오면 시작해요.",
           copied: "링크를 복사했어요. 친구에게 보내세요.",
           manual: "아래 링크를 선택해 친구에게 보내세요.",
           cancelled: "공유를 취소했어요. 초대 링크는 아직 유효해요."
@@ -4742,16 +5025,16 @@ var MultiplayerLobby = class _MultiplayerLobby {
         if (this.#request !== REQUEST) {
           return;
         }
-        if (LEFT <= 0) {
-          this.#error(Object.assign(new Error("Invite expired"), { code: "expired" }));
-        } else {
+        if (LEFT > 0) {
           this.#panel.countdown(LEFT);
         }
       };
       this.#clock = setInterval(COUNTDOWN, 1e3);
       COUNTDOWN();
+      this.#session.begin(invite);
+    } else {
+      this.#connect(REQUEST);
     }
-    this.#connect(REQUEST, invite);
   }
   async #publicMatch(signal) {
     const { playerCount: COUNT, gameCode: GAME, version: VERSION3, mode: MODE, map: MAP } = this.#game;
@@ -4779,10 +5062,10 @@ var MultiplayerLobby = class _MultiplayerLobby {
     const ROOM = await createNostrGroupRoom({ ...this.#roomOptions, ...ASSIGNMENT, signal });
     return { room: ROOM, matchId: ASSIGNMENT.matchId };
   }
-  async #connect(request, invite) {
+  async #connect(request) {
     const SIGNAL = request.signal;
     try {
-      const MATCH = invite ? await CONNECT_INVITE({ invite, signal: SIGNAL, roomOptions: this.#roomOptions }) : await this.#publicMatch(SIGNAL);
+      const MATCH = await this.#publicMatch(SIGNAL);
       if (this.#game.playerCount === 2) {
         await MATCH.room.opened;
       }
@@ -4790,22 +5073,30 @@ var MultiplayerLobby = class _MultiplayerLobby {
         MATCH.room.close();
         return;
       }
-      this.#reset();
-      this.#handedOff = true;
-      this.#panel.show("connected", "연결됐어요.");
-      try {
-        this.#onMatch({ ...MATCH, ...this.#game });
-      } catch (error) {
-        MATCH.room.close();
-        this.#error(error);
-      }
+      this.#handoff(MATCH);
     } catch (error) {
       if (this.#request === request) {
         this.#error(error);
       }
     }
   }
-  #reset() {
+  #handoff(match) {
+    this.#reset(true);
+    this.#handedOff = true;
+    this.#panel.show("connected", "연결됐어요.");
+    try {
+      this.#onMatch({ ...match, ...this.#game });
+    } catch (error) {
+      match.room.close();
+      this.#error(error);
+    }
+  }
+  #reset(handedOff = false) {
+    if (handedOff) {
+      this.#session.complete();
+    } else {
+      this.#session.cancel();
+    }
     clearInterval(this.#clock);
     const REQUEST = this.#request;
     this.#request = null;
@@ -9339,6 +9630,7 @@ var MeshPeerFleet = class {
 };
 export {
   CHANNEL_JOIN_CLOSE_CODES,
+  InviteSession,
   MeshPeerFleet,
   RtcRelaySocket,
   WebRTCTransport,
