@@ -249,3 +249,61 @@ try {
     await browser?.close();
     SERVER.close();
 }
+
+const LOOP = await import('../../../dist/simloop.js');
+const SAMPLES = new LOOP.ResponseSamples(100);
+for (let n = 0; n <= 100; n++) {
+    SAMPLES.record(n);
+}
+assert.deepEqual(SAMPLES.summary(), { count: 100, p50: 50, p95: 95, p99: 99 });
+const CLOCK = new LOOP.ResponseClock(20, 20);
+const TICKS = [];
+for (let now = 0; now < 1000; now += 5) {
+    CLOCK.advance(now, true, () => {
+        TICKS.push(now);
+        return { status: now === 30 ? 'stalled' : 'advanced' };
+    });
+}
+assert.deepEqual(TICKS.slice(0, 4), [0, 30, 35, 80]);
+assert.equal(TICKS.length, 22);
+const AXIS = new LOOP.SampleAxis(0.01);
+assert.equal(AXIS.sample(0.1), AXIS.sample(0.1001));
+let busy = true;
+const BUDGET = new LOOP.RenderBudget({
+    fenceSync: () => 1,
+    clientWaitSync: () => Number(busy),
+    TIMEOUT_EXPIRED: 1,
+    deleteSync() {},
+});
+BUDGET.submitted();
+assert.equal(BUDGET.available(), false);
+busy = false;
+assert.equal(BUDGET.available(), true);
+
+const HOST = await import('../../../dist/simulation-host.js');
+const CHANNEL = {
+    readyState: 'open',
+    bufferedAmount: 0,
+    send(data) {
+        this.bufferedAmount += data.length;
+    },
+    close() {},
+};
+const MESSAGES = [];
+const PORT = HOST.createSimulationPacketTransport({
+    id: 'dual',
+    post: (m) => MESSAGES.push(m),
+    channel: CHANNEL,
+    maxInFlightBytes: 12,
+});
+PORT.receive({ type: 'gamekit-simulation-packet-v1', id: 'dual', kind: 'state', state: 'open' });
+assert.equal(PORT.send(new Uint8Array(6)), true);
+CHANNEL.onmessage({ data: 'probe' });
+assert.equal(PORT.bufferedAmount, 11);
+CHANNEL.onmessage({ data: 'ack' });
+assert.equal(PORT.direct, true);
+assert.equal(PORT.send(new Uint8Array(2)), false);
+assert.equal(MESSAGES.length, 1);
+assert.equal(PORT.send(new Uint8Array(1)), true);
+assert.equal(PORT.bufferedAmount, 12);
+PORT.close();

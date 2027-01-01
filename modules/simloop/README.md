@@ -270,3 +270,10 @@ reset/rollback 같은 불연속 경계의 강제 clear는 유지합니다.
 `onBacklogDrop`은 모든 누락 시간을 `droppedMs`로 보고합니다. `droppedTicks`는
 `floor(droppedMs / quantum)`이므로 양수인 sub-tick 손실은 0일 수 있습니다. `reason`은
 `clock-gap`, `input-dt-clamp`, `backlog-overflow`, `drop-policy`로 누락 원인을 구분합니다.
+
+### 입력 응답 시간
+
+- `ResponseClock(rate, earlyMs)`의 advance(now, edge, step)는 버튼 입력에 한해 다음 경계를 최대 earlyMs만큼 앞당기고 절대 주기를 유지합니다. stalled 또는 resimulating이면 다음 폴에서 재시도합니다. 입장 전 reset(now)을 호출합니다.
+- `SampleAxis(unit)`는 연속 좌표의 마지막 표본에서 한 단위 미만 변화는 유지합니다. 게임의 영역 경계와 클릭 순간의 원본은 호출자가 처리합니다.
+- `RenderBudget(gl)`은 available()이 참일 때만 GPU 제출을 허용하고 제출 직후 submitted(), 종료 시 reset()을 호출합니다. 시뮬레이션이나 입력은 생략하지 않습니다.
+- `ResponseSamples(capacity)`는 최근 밀리초 표본에 대해 summary()로 count, p50, p95, p99를 반환합니다. 빈 구간의 백분위는 null입니다.

@@ -83,3 +83,7 @@ const link = bindSimulationPacketTransport({
   대기량을 의미하지 않습니다. 종료된 워커는 뒤늦게 도착한 패킷의 크레딧을 돌려주고, 명시적 종료는 창 쪽 구독·큐도 정리합니다. 실제 RTC 연결은 방 소유자가 닫습니다.
 - 네트워크 패킷은 작고 손실되어서는 안 되는 데이터입니다. SAB 포즈 레인에 섞거나, 매 틱 전체
   월드·스냅샷을 실어 보내기 위한 API가 아닙니다. App 채널은 시뮬레이션과 무관하면 창에 둡니다.
+
+### 전용 워커 채널
+
+양쪽이 같은 회차에 예약한 미사용 SCTP ID로 `WorkerPacketRoute.offer(pc, id, (channel, transfer) => host.send({ type: 'start', channel }, transfer))`를 호출합니다. 런타임은 받은 channel을 `createSimulationPacketTransport({ id, post, channel })`에 전달합니다. 전송을 지원하지 않으면 offer가 false를 반환하며 호출자가 channel 없이 시작합니다. 전용 채널이 양방향 응답을 확인하기 전과 닫힌 뒤에는 기존 브리지가 동작합니다. 경로가 바뀌면 패킷이 앞뒤로 바뀔 수 있어 순번을 검증하는 롤백 세션에서만 사용합니다. 새 회차는 새 ID로 열고 종료 시 transport.close()를 호출합니다.
