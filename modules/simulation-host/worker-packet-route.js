@@ -23,7 +23,9 @@ export class WorkerPacketRoute {
     #next = 0;
     #onPacket;
     #limit;
-    constructor(channel, onPacket, limit) {
+    #pending;
+    constructor(channel, onPacket, limit, pending = () => 0) {
+        this.#pending = pending;
         this.#onPacket = onPacket;
         this.#limit = limit;
         this.#channel = channel;
@@ -48,6 +50,9 @@ export class WorkerPacketRoute {
         return this.#channel?.bufferedAmount ?? 0;
     }
     #write(data) {
+        if (this.#pending() + this.bufferedAmount + data.length > this.#limit) {
+            return false;
+        }
         try {
             this.#channel.send(data);
             return true;

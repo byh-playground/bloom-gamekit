@@ -279,3 +279,31 @@ BUDGET.submitted();
 assert.equal(BUDGET.available(), false);
 busy = false;
 assert.equal(BUDGET.available(), true);
+
+const HOST = await import('../../../dist/simulation-host.js');
+const CHANNEL = {
+    readyState: 'open',
+    bufferedAmount: 0,
+    send(data) {
+        this.bufferedAmount += data.length;
+    },
+    close() {},
+};
+const MESSAGES = [];
+const PORT = HOST.createSimulationPacketTransport({
+    id: 'dual',
+    post: (m) => MESSAGES.push(m),
+    channel: CHANNEL,
+    maxInFlightBytes: 12,
+});
+PORT.receive({ type: 'gamekit-simulation-packet-v1', id: 'dual', kind: 'state', state: 'open' });
+assert.equal(PORT.send(new Uint8Array(6)), true);
+CHANNEL.onmessage({ data: 'probe' });
+assert.equal(PORT.bufferedAmount, 11);
+CHANNEL.onmessage({ data: 'ack' });
+assert.equal(PORT.direct, true);
+assert.equal(PORT.send(new Uint8Array(2)), false);
+assert.equal(MESSAGES.length, 1);
+assert.equal(PORT.send(new Uint8Array(1)), true);
+assert.equal(PORT.bufferedAmount, 12);
+PORT.close();

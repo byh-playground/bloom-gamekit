@@ -75,10 +75,14 @@ class SimulationPacketTransport {
                     }
                 },
                 maxInFlightBytes,
+                () => this.#pendingBytes,
             );
         }
     }
 
+    get direct() {
+        return this.#route?.active ?? false;
+    }
     get state() {
         return this.#state;
     }
@@ -107,12 +111,15 @@ class SimulationPacketTransport {
         if (
             !BYTES.length ||
             this.#pending.size >= MESSAGE_LIMIT ||
-            this.#pendingBytes + BYTES.length > this.#maxInFlightBytes
+            this.bufferedAmount + BYTES.length > this.#maxInFlightBytes
         ) {
             return false;
         }
         if (this.#route?.send(BYTES)) {
             return true;
+        }
+        if (this.bufferedAmount + BYTES.length > this.#maxInFlightBytes) {
+            return false;
         }
         const SEQ = ++this.#next;
         this.#pending.set(SEQ, BYTES.length);
@@ -365,6 +372,9 @@ class SimulationPacketBridge {
 export function createSimulationPacketTransport(options = {}) {
     const LINK = new SimulationPacketTransport(options);
     return Object.freeze({
+        get direct() {
+            return LINK.direct;
+        },
         get state() {
             return LINK.state;
         },
