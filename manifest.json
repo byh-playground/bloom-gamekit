@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "5bee045b8d96ca6ff9dd5d8e6154307ac70386a5e987ebd76edabdbf877ac3ed"
+      "sha256": "658761d80a2edd9552f50326f415006a2a2037a30d245e7943b22d0faefaf8a2"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "9bb9c6ddaba173e261050e0e4d312d892e0d627162efe2b7d3fea89b7eb3e894"
+      "sha256": "1bc4b5acd6b8170124aa4defbec47ac8541e981741a9b02dbedd4b978bc6dea2"
     },
     {
       "file": "camera.js",
@@ -103,7 +103,7 @@
     },
     {
       "file": "particles.js",
-      "sha256": "ee2ced6aa85af950ec4499d38fa69c799969bdb961f195a092cec91378408c82"
+      "sha256": "0755706bc0fb578d16e7708ed2bae677d8aef5f7cc8001a20beb96d89445a7a3"
     },
     {
       "file": "camera-feel.js",

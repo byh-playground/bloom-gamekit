@@ -97,6 +97,143 @@ var Particles = class _Particles {
   }
 };
 var SCREEN_VIEW_INTO = Particles.screenViewInto;
+var ParticleFloor = class _ParticleFloor {
+  #height;
+  #contains;
+  #friction;
+  #restitution;
+  constructor({ height = 0, contains, friction = 0.3, restitution = 0.4 } = {}) {
+    this.#height = Particles.finite(height, "height");
+    if (contains !== void 0 && typeof contains !== "function") {
+      throw new TypeError("contains must be a function");
+    }
+    this.#contains = contains;
+    this.#friction = _ParticleFloor.#ratio(friction, "friction");
+    this.#restitution = _ParticleFloor.#ratio(restitution, "restitution");
+  }
+  static #ratio(value, name) {
+    if (Particles.nonNegative(value, name) > 1) {
+      throw new RangeError(name + " must be at most one");
+    }
+    return value;
+  }
+  // v' = -drag * v - gravity. 구간을 나누어도 접촉 전후의 비행 시간이 보존된다.
+  static #travel(time, drag) {
+    return drag === 0 ? time : -Math.expm1(-drag * time) / drag;
+  }
+  static #drop(time, drag, travel) {
+    return drag * time < 1e-6 ? time * time * (0.5 - drag * time / 6) : (time - travel) / drag;
+  }
+  static #fly(p, time, gravity, drag) {
+    const D = _ParticleFloor.#travel(time, drag);
+    const DECAY = Math.exp(-drag * time);
+    p.x += p.vx * D;
+    p.y += p.vy * D - gravity * _ParticleFloor.#drop(time, drag, D);
+    p.z += p.vz * D;
+    p.vx *= DECAY;
+    p.vy = p.vy * DECAY - gravity * D;
+    p.vz *= DECAY;
+  }
+  // 하강 중 높이가 처음 0이 되는 시각을 찾는다. 바닥 자체에서 위로 출발한 경우도 포함한다.
+  static #landing(distance, vy, gravity, drag, time) {
+    if (distance === 0 && vy <= 0) {
+      return 0;
+    }
+    let lo = 0;
+    let hi = time;
+    for (let i = 0; i < 24; i++) {
+      const MID = (lo + hi) / 2;
+      const D = _ParticleFloor.#travel(MID, drag);
+      if (distance + vy * D > gravity * _ParticleFloor.#drop(MID, drag, D)) {
+        lo = MID;
+      } else {
+        hi = MID;
+      }
+    }
+    return hi;
+  }
+  /**
+   * p의 x/y/z, vx/vy/vz를 제자리에서 갱신한다. gravity는 아래 방향 크기, drag는 초당 항력.
+   * dtMs 구간에서 바닥에 부딪히면 true, 이미 멈췄거나 발판 밖으로 떨어지면 false.
+   */
+  step(p, dtMs) {
+    let remaining = Particles.nonNegative(dtMs, "dtMs") / 1e3;
+    const GRAVITY = Particles.nonNegative(p.gravity ?? 9.81, "gravity");
+    const DRAG = Particles.nonNegative(p.drag ?? 0, "drag");
+    const FRICTION = _ParticleFloor.#ratio(p.friction ?? this.#friction, "friction");
+    const BOUNCE = _ParticleFloor.#ratio(p.restitution ?? this.#restitution, "restitution");
+    Particles.finite(p.x, "x");
+    Particles.finite(p.y, "y");
+    Particles.finite(p.z, "z");
+    Particles.finite(p.vx, "vx");
+    Particles.finite(p.vy, "vy");
+    Particles.finite(p.vz, "vz");
+    let impacts = 0;
+    while (remaining > 0) {
+      const HEIGHT = p.y - this.#height;
+      if (HEIGHT === 0 && p.vy === 0 && (!this.#contains || this.#contains(p.x, p.z))) {
+        this.#slide(p, remaining, GRAVITY, DRAG, FRICTION);
+        break;
+      }
+      const D = _ParticleFloor.#travel(remaining, DRAG);
+      if (HEIGHT < 0 || HEIGHT + p.vy * D > GRAVITY * _ParticleFloor.#drop(remaining, DRAG, D)) {
+        _ParticleFloor.#fly(p, remaining, GRAVITY, DRAG);
+        break;
+      }
+      const TIME = _ParticleFloor.#landing(HEIGHT, p.vy, GRAVITY, DRAG, remaining);
+      _ParticleFloor.#fly(p, TIME, GRAVITY, DRAG);
+      remaining -= TIME;
+      if (this.#contains && !this.#contains(p.x, p.z)) {
+        _ParticleFloor.#fly(p, remaining, GRAVITY, DRAG);
+        break;
+      }
+      p.y = this.#height;
+      p.vy *= -BOUNCE;
+      p.vx *= 1 - FRICTION;
+      p.vz *= 1 - FRICTION;
+      impacts++;
+      if (p.vy <= GRAVITY / 240 || impacts >= 64) {
+        p.vy = 0;
+      }
+    }
+    return impacts > 0;
+  }
+  #slide(p, time, gravity, drag, friction) {
+    const SPEED = Math.hypot(p.vx, p.vz);
+    if (SPEED === 0) {
+      return;
+    }
+    const DECEL = friction * gravity;
+    const STOP = DECEL === 0 ? Infinity : drag === 0 ? SPEED / DECEL : Math.log1p(drag * SPEED / DECEL) / drag;
+    let duration = Math.min(time, STOP);
+    let d = _ParticleFloor.#travel(duration, drag);
+    let travel = d - DECEL * _ParticleFloor.#drop(duration, drag, d) / SPEED;
+    const EXIT = this.#contains && !this.#contains(p.x + p.vx * travel, p.z + p.vz * travel);
+    if (EXIT) {
+      let lo = 0;
+      for (let i = 0; i < 24; i++) {
+        const MID = (lo + duration) / 2;
+        const FACTOR = _ParticleFloor.#travel(MID, drag);
+        const STEP = FACTOR - DECEL * _ParticleFloor.#drop(MID, drag, FACTOR) / SPEED;
+        if (this.#contains(p.x + p.vx * STEP, p.z + p.vz * STEP)) {
+          lo = MID;
+        } else {
+          duration = MID;
+          travel = STEP;
+          d = FACTOR;
+        }
+      }
+    }
+    p.x += p.vx * travel;
+    p.z += p.vz * travel;
+    const SCALE = duration >= STOP ? 0 : Math.max(0, Math.exp(-drag * duration) - DECEL * d / SPEED);
+    p.vx *= SCALE;
+    p.vz *= SCALE;
+    if (EXIT) {
+      _ParticleFloor.#fly(p, time - duration, gravity, drag);
+    }
+  }
+};
 var SHAPES = Object.freeze({ circle: 0, spark: 1, square: 2, ring: 3 });
 var BLENDS = Object.freeze({ alpha: 0, additive: 1 });
 var TEXELS_PER_PARTICLE = 6;
@@ -925,6 +1062,7 @@ var ParticleHitAdapter = class {
 };
 export {
   PARTICLE_PRESETS,
+  ParticleFloor,
   ParticleSystem,
   TRAIL_PRESETS,
   createParticleHitAdapter,
