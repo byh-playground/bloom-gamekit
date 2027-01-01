@@ -250,13 +250,13 @@ try {
     SERVER.close();
 }
 
-const { ResponseClock, ResponseSamples, SampleAxis, RenderBudget } = await import('../../../dist/simloop.js');
-const SAMPLES = new ResponseSamples(100);
+const LOOP = await import('../../../dist/simloop.js');
+const SAMPLES = new LOOP.ResponseSamples(100);
 for (let n = 0; n <= 100; n++) {
     SAMPLES.record(n);
 }
 assert.deepEqual(SAMPLES.summary(), { count: 100, p50: 50, p95: 95, p99: 99 });
-const CLOCK = new ResponseClock(20, 20);
+const CLOCK = new LOOP.ResponseClock(20, 20);
 const TICKS = [];
 for (let now = 0; now < 1000; now += 5) {
     CLOCK.advance(now, true, () => {
@@ -266,10 +266,10 @@ for (let now = 0; now < 1000; now += 5) {
 }
 assert.deepEqual(TICKS.slice(0, 4), [0, 30, 35, 80]);
 assert.equal(TICKS.length, 22);
-const AXIS = new SampleAxis(0.01);
+const AXIS = new LOOP.SampleAxis(0.01);
 assert.equal(AXIS.sample(0.1), AXIS.sample(0.1001));
 let busy = true;
-const BUDGET = new RenderBudget({
+const BUDGET = new LOOP.RenderBudget({
     fenceSync: () => 1,
     clientWaitSync: () => Number(busy),
     TIMEOUT_EXPIRED: 1,
