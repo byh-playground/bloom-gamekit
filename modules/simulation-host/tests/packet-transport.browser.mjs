@@ -298,12 +298,16 @@ const PORT = HOST.createSimulationPacketTransport({
 });
 PORT.receive({ type: 'gamekit-simulation-packet-v1', id: 'dual', kind: 'state', state: 'open' });
 assert.equal(PORT.send(new Uint8Array(6)), true);
+assert.equal(CHANNEL.bufferedAmount, 0);
+CHANNEL.onopen();
+assert.equal(CHANNEL.bufferedAmount, 0);
+PORT.receive({ type: 'gamekit-simulation-packet-v1', id: 'dual', kind: 'packet', seq: 1, bytes: new Uint8Array(2) });
 CHANNEL.onmessage({ data: 'probe' });
 assert.equal(PORT.bufferedAmount, 11);
 CHANNEL.onmessage({ data: 'ack' });
 assert.equal(PORT.direct, true);
 assert.equal(PORT.send(new Uint8Array(2)), false);
-assert.equal(MESSAGES.length, 1);
+assert.equal(MESSAGES.length, 2);
 assert.equal(PORT.send(new Uint8Array(1)), true);
 assert.equal(PORT.bufferedAmount, 12);
 PORT.close();
