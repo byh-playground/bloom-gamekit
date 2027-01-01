@@ -400,6 +400,90 @@ function installSimulationWorker() {
   new SimulationEndpoint(globalThis);
 }
 
+// modules/simulation-host/worker-packet-route.js
+var WorkerPacketRoute = class {
+  static offer(connection, id, post) {
+    if (!connection || !Number.isInteger(id) || id < 0 || id > 65534) {
+      return false;
+    }
+    let channel;
+    try {
+      channel = connection.createDataChannel("simulation-" + id, { negotiated: true, id, ordered: true });
+      if (post(channel, [channel]) !== false) {
+        return true;
+      }
+    } catch {
+    }
+    channel?.close();
+    return false;
+  }
+  #channel;
+  #ready = false;
+  #next = 0;
+  #onPacket;
+  #limit;
+  #pending;
+  constructor(channel, onPacket, limit, pending = () => 0) {
+    this.#pending = pending;
+    this.#onPacket = onPacket;
+    this.#limit = limit;
+    this.#channel = channel;
+    channel.binaryType = "arraybuffer";
+    channel.onmessage = ({ data }) => {
+      if (data === "probe") {
+        this.#write("ack");
+      } else if (data === "ack") {
+        this.#ready = true;
+      } else if (data instanceof ArrayBuffer && data.byteLength && data.byteLength <= limit) {
+        this.#onPacket(new Uint8Array(data));
+      }
+    };
+    channel.onclose = channel.onerror = () => this.close();
+    channel.onopen = () => this.#probe();
+    this.#probe();
+  }
+  get active() {
+    return this.#ready && this.#channel.readyState === "open";
+  }
+  get bufferedAmount() {
+    return this.#channel?.bufferedAmount ?? 0;
+  }
+  #write(data) {
+    if (this.#pending() + this.bufferedAmount + data.length > this.#limit) {
+      return false;
+    }
+    try {
+      this.#channel.send(data);
+      return true;
+    } catch {
+      this.close();
+      return false;
+    }
+  }
+  #probe() {
+    if (this.#channel?.readyState === "open" && performance.now() >= this.#next) {
+      this.#next = performance.now() + 250;
+      this.#write("probe");
+    }
+  }
+  send(bytes) {
+    if (!this.active) {
+      this.#probe();
+      return false;
+    }
+    return this.bufferedAmount + bytes.length <= this.#limit && this.#write(bytes);
+  }
+  close() {
+    this.#ready = false;
+    const CHANNEL = this.#channel;
+    if (CHANNEL) {
+      this.#channel = null;
+      CHANNEL.onopen = CHANNEL.onmessage = CHANNEL.onerror = CHANNEL.onclose = null;
+      CHANNEL.close();
+    }
+  }
+};
+
 // modules/simulation-host/packet-transport.js
 var TYPE = "gamekit-simulation-packet-v1";
 var DEFAULT_LIMIT = 1024 * 1024;
@@ -441,6 +525,7 @@ var PacketProtocol = class {
   }
 };
 var SimulationPacketTransport = class {
+  #route;
   #id;
   #post;
   #maxInFlightBytes;
@@ -451,17 +536,34 @@ var SimulationPacketTransport = class {
   #next = 0;
   #pendingBytes = 0;
   #disposed = false;
-  constructor({ id, post, maxInFlightBytes = DEFAULT_LIMIT } = {}) {
+  constructor({ id, post, channel, maxInFlightBytes = DEFAULT_LIMIT } = {}) {
     PacketProtocol.checkOptions(id, post, maxInFlightBytes);
     this.#id = id;
     this.#post = (message) => post(message);
     this.#maxInFlightBytes = maxInFlightBytes;
+    if (channel) {
+      this.#route = new WorkerPacketRoute(
+        channel,
+        (bytes) => {
+          if (this.#state === "open" && !this.#disposed) {
+            for (const LISTENER of this.#packets) {
+              LISTENER(bytes.slice());
+            }
+          }
+        },
+        maxInFlightBytes,
+        () => this.#pendingBytes
+      );
+    }
+  }
+  get direct() {
+    return this.#route?.active ?? false;
   }
   get state() {
     return this.#state;
   }
   get bufferedAmount() {
-    return this.#pendingBytes;
+    return this.#pendingBytes + (this.#route?.bufferedAmount ?? 0);
   }
   #changeState(nextState) {
     if (this.#state === nextState) {
@@ -481,7 +583,13 @@ var SimulationPacketTransport = class {
       return false;
     }
     const BYTES = PacketProtocol.packetBytes(packet);
-    if (!BYTES.length || this.#pending.size >= MESSAGE_LIMIT || this.#pendingBytes + BYTES.length > this.#maxInFlightBytes) {
+    if (!BYTES.length || this.#pending.size >= MESSAGE_LIMIT || this.bufferedAmount + BYTES.length > this.#maxInFlightBytes) {
+      return false;
+    }
+    if (this.#route?.send(BYTES)) {
+      return true;
+    }
+    if (this.bufferedAmount + BYTES.length > this.#maxInFlightBytes) {
       return false;
     }
     const SEQ = ++this.#next;
@@ -549,6 +657,7 @@ var SimulationPacketTransport = class {
       return;
     }
     this.#disposed = true;
+    this.#route?.close();
     try {
       this.#post(PacketProtocol.frame(this.#id, "release"));
     } finally {
@@ -720,6 +829,9 @@ var SimulationPacketBridge = class {
 function createSimulationPacketTransport(options = {}) {
   const LINK = new SimulationPacketTransport(options);
   return Object.freeze({
+    get direct() {
+      return LINK.direct;
+    },
     get state() {
       return LINK.state;
     },
@@ -839,11 +951,11 @@ var SimulationConnection = class _SimulationConnection {
       REJECT(FAILURE);
     }
   }
-  send = (command) => {
+  send = (command, transfer = []) => {
     if (this.#phase !== "running") {
       return false;
     }
-    this.#port.postMessage({ kind: "command", command });
+    this.#port.postMessage({ kind: "command", command }, transfer);
     return true;
   };
   readFrame = (visit) => {
@@ -1064,6 +1176,7 @@ var SimulationHost = class _SimulationHost {
 };
 var { createSimulationHost: CREATE_SIMULATION_HOST } = SimulationHost;
 export {
+  WorkerPacketRoute,
   bindSimulationPacketTransport,
   CREATE_SIMULATION_HOST as createSimulationHost,
   createSimulationPacketTransport,

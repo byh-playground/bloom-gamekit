@@ -27,11 +27,11 @@
     },
     {
       "file": "simloop.js",
-      "sha256": "52013a624c51bf209594dd7c30e58a136277007c45c75b8a88526f68b3e69fa6"
+      "sha256": "ade3a755330b8fa1dea2bffba11aa25f92109e823bc2408cdcaca7c1d854ae7b"
     },
     {
       "file": "simulation-host.js",
-      "sha256": "0dd91924995e4b06bf97b477215c94ca06e2960ddf126c86c39a7e802e2655fe"
+      "sha256": "fe283ff45a7544039922558326ccef4b64757acc0abe086f061c51d65d6aabe4"
     },
     {
       "file": "simulation-host-worker.js",
@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "3f5f542400486594e0912fcc0f4f33666cbd4b2700bd65aae39b9d89dc1ac484"
+      "sha256": "57f67aee665bed7fa72a0c72a0048dac239217ba0958bd1cfe9162e58fcf4ff0"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "2d31b23fc9fb1fce3dc6388fea8d2cc947529e737e08f3c5d9b02cdc34e7a580"
+      "sha256": "9f82a50996c32117d0aa820e917873dcddc603106cfbf9ef980ca1fe7d9f8b7e"
     },
     {
       "file": "camera.js",
