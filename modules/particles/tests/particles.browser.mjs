@@ -5,11 +5,27 @@ export async function exerciseParticles(page) {
     const RESULT = await page.evaluate(async () => {
         const {
             ParticleSystem: SYSTEM_CLASS,
+            ParticleFloor: FLOOR_CLASS,
             screenViewInto: SCREEN_VIEW,
             createParticleHitAdapter: CREATE_ADAPTER,
         } = await import('/dist/particles.js');
         const { WebGLDevice: DEVICE_CLASS } = await import('/dist/rendering.js');
         const OUT = {};
+        // Two pieces of the same burst cross the height of a circular platform.
+        // The first bounces despite ending outside the rim. The other misses it.
+        const FLOOR = new FLOOR_CLASS({
+            contains: (x, z) => x * x + z * z <= 1.05 ** 2,
+            restitution: 0.5,
+            friction: 0,
+        });
+        const CHIP = { x: 0, y: 1, z: 0, vx: 2, vy: 0, vz: 0, gravity: 8, drag: 0 };
+        const MISS = { ...CHIP, z: 0.6 };
+        const SLIDE = { ...CHIP, restitution: 0 };
+        OUT.floor = [FLOOR.step(CHIP, 800), FLOOR.step(MISS, 800), FLOOR.step(SLIDE, 800)];
+        OUT.heights = [CHIP.y, MISS.y, SLIDE.y];
+        MISS.vx = -2;
+        FLOOR.step(MISS, 800);
+        OUT.below = MISS.y;
         // deterministic spawn randomness
         let seed = 123456789;
         const RANDOM = () => {
@@ -88,6 +104,10 @@ export async function exerciseParticles(page) {
     });
     assert.equal(RESULT.afterSpawn.alive, 24);
     assert.equal(RESULT.afterSpawn.capacity, 40);
+    assert.deepEqual(RESULT.floor, [true, false, true]);
+    assert.ok(Math.abs(RESULT.heights[0] - 0.24) < 1e-5, 'rebound uses time left after contact');
+    assert.ok(RESULT.heights[1] < RESULT.heights[2] && RESULT.heights[2] < 0, 'sliding fragment falls off the rim');
+    assert.ok(RESULT.below < RESULT.heights[1], 'passing under the platform does not snap back up');
     assert.ok(RESULT.draws >= 2, 'particle draws issued');
     assert.ok(RESULT.centerMax > 60, `burst lights center pixels (max ${RESULT.centerMax})`);
     assert.equal(RESULT.afterLife, 0, 'particles die by GPU clock');
