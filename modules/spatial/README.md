@@ -155,6 +155,7 @@ const result = this.unitSpatial.queryCircle(x, y, r, out, StrategySim.spatialGro
 
 ## 비용과 제한
 
+- **틱 회전 공정성**: `clear(tick)`에 시뮬레이션 틱을 넘기면 상한 질의(`maxResults` 유한)가 공통 `modules/deterministic`의 `statelessRandom(seed, tick)` → `statelessRandom(tickSeed, cellKey)` 오프셋(`options.seed` 또는 `clear(tick, seed)`로 시드 공유)에서 연속 2개 루프로 읽어 특정 앞쪽 ID가 영구적으로 기아 상태에 빠지는 현상을 막고, 같은 틱·삽입 순서에서는 비트 단위로 동일한 결과를 보장합니다(`Infinity` 무제한 질의와 `exact` 사이드 인덱스는 회전하지 않음).
 - `clear`는 사용한 칸의 버킷만 비웁니다(버킷 배열은 재사용). 칸 수가 아니라 쓴 칸 수에 비례합니다.
 - **plain 격자**(`'clamp'`, `track` 없음, `groups` 없음: 틱마다 비우고 다시 넣는 충돌 격자)는 칸별 버킷 배열 대신 CSR(칸별 시작 위치 + 칸 순서 항목 배열)을 씁니다. `insert`는 (칸, 항목)을 평평한 배열 끝에 적기만 하고, 넣거나 비운 뒤 처음 읽을 때 한 번 칸별 개수 → 누적 → 배치로 칸 순서 배열을 만듭니다(칸 안은 넣은 순서 그대로라 순서 계약이 같음). 쌀콩팡 규모(4200×4800, 칸 64, 유닛 600, 비우기·넣기·질의 4패스)에서 틱 시간이 약 15% 줄었습니다(릴리스 노트). 한 행의 칸들이 이어져 있어 `queryRect`는 행마다 한 구간을 복사합니다.
 - `insert`는 칸 하나에 `push`하는 O(1)입니다. `track: false`는 칸 번호 계산과 `push`뿐이라 가장 가볍습니다.
