@@ -2182,6 +2182,24 @@
   var ARRAY_KEY = /^(0|[1-9][0-9]*)$/;
   var FLAT_SHAPES = Object.freeze([]);
   var CHECKED = /* @__PURE__ */ new WeakMap();
+  var PointRenderObject = class extends RenderObject {
+    static renderSchema = {
+      x: this.POSITION_X,
+      y: this.POSITION_Y,
+      z: this.POSITION_Z
+    };
+  };
+  var PoseRenderObject = class extends PointRenderObject {
+    static renderSchema = {
+      qx: this.LINEAR,
+      qy: this.LINEAR,
+      qz: this.LINEAR,
+      qw: this.LINEAR
+    };
+  };
+  var ScalarRenderObject = class extends RenderObject {
+    static renderSchema = { value: this.LINEAR };
+  };
   var POSITION = {
     x: RenderObject.POSITION_X,
     y: RenderObject.POSITION_Y,

@@ -2120,6 +2120,15 @@
         nowMs,
         revision: this.#revision,
         timeMs: DISPLAY_TIME,
+        // Track birth/removal compares in this exact coordinate space.
+        // Discrete consumers must use the same comparison, not a separate
+        // epsilon or rounded logical tick (especially with a nonzero origin).
+        atOrAfter: (timeMs) => {
+          CHECK();
+          FINITE(timeMs, "authority timeMs");
+          const SAMPLE_AT = this.#playhead ? this.#origin + DISPLAY_TIME : nowMs - this.#delayMs;
+          return SAMPLE_AT >= this.#origin + timeMs;
+        },
         nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
         /**
          * 같은 revision의 다음 연속 표본에 한해, 시계와 보간 이력이 허용하는 게시 마감을 읽는다.
@@ -2205,6 +2214,24 @@
       source.render(context, MODEL);
       return MODEL;
     }
+  };
+  var PointRenderObject = class extends RenderObject {
+    static renderSchema = {
+      x: this.POSITION_X,
+      y: this.POSITION_Y,
+      z: this.POSITION_Z
+    };
+  };
+  var PoseRenderObject = class extends PointRenderObject {
+    static renderSchema = {
+      qx: this.LINEAR,
+      qy: this.LINEAR,
+      qz: this.LINEAR,
+      qw: this.LINEAR
+    };
+  };
+  var ScalarRenderObject = class extends RenderObject {
+    static renderSchema = { value: this.LINEAR };
   };
   var POSITION = {
     x: RenderObject.POSITION_X,
