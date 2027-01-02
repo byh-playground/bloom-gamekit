@@ -22,6 +22,8 @@ export interface UniformGridOptions {
      * `'identity'`: items are objects, tracked in a Map (move and remove scan the item's cell).
      */
     track?: false | 'index' | 'identity';
+    /** Optional seed for deterministic tick-based bucket rotation via `modules/deterministic` `statelessRandom`. Defaults to 0. */
+    seed?: number;
 }
 
 /** A grid of point items. Every item sits in one cell (its center cell), so queries return cell-level candidates. */
@@ -42,8 +44,12 @@ export class UniformGrid<Item = number> {
     /** Cell numbers that held items since the last `clear`, in first-use order. Read only. */
     readonly usedCells: readonly number[];
 
-    /** Empties the grid. Only used cells are touched and their bucket arrays are reused. */
-    clear(): void;
+    /**
+     * Clears all items from used cells and updates the deterministic tick/seed used for rotated bounded queries.
+     * @param tick Simulation tick for deterministic bucket rotation (defaults to 0).
+     * @param seed Optional seed override (defaults to the grid's current seed).
+     */
+    clear(tick?: number, seed?: number): void;
     /** Column of a coordinate: clamped to 0..cols-1 for `'clamp'`, unclamped for `'overflow'`. */
     cellX(x: number): number;
     cellY(y: number): number;
