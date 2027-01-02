@@ -137,6 +137,8 @@ const FRAME_OWNER = Symbol('PresentationSession frame');
 export class PresentationFrame {
     #view;
     #roster;
+    #actors;
+    #models = new Map();
     #active = true;
 
     constructor(owner, view, current, next, timeMs) {
@@ -145,6 +147,7 @@ export class PresentationFrame {
         }
         this.#view = view;
         this.#roster = current.roster;
+        this.#actors = current.actors;
         this.timeMs = timeMs;
         this.metadata = current.metadata;
         this.nextMetadata = next.metadata;
@@ -157,6 +160,7 @@ export class PresentationFrame {
 
     close() {
         this.#active = false;
+        this.#models.clear();
     }
 
     #check() {
@@ -170,21 +174,73 @@ export class PresentationFrame {
         return this.#roster.get(id)?.generation === generation;
     }
 
-    require(id, generation = 0) {
+    actorParts(registry) {
+        this.#check();
+        if (!this.#actors || this.#actors.registry !== registry) {
+            throw new Error('Presentation frame is not bound to this actor registry; use captureActors');
+        }
+        return this.#actors.parts;
+    }
+
+    #entry(id, generation) {
         this.#check();
         const ENTRY = this.#roster.get(id);
         if (!ENTRY || ENTRY.generation !== generation) {
             throw new Error('Unregistered presentation channel: ' + id + '/' + generation);
         }
-        const MODEL = this.#view.sample(ENTRY.track, generation);
+        return ENTRY;
+    }
+
+    #sample(entry, id) {
+        const MODEL = this.#view.sample(entry.track, entry.generation);
         if (!MODEL) {
-            throw new Error('Missing presentation sample: ' + id + '/' + generation);
+            throw new Error('Missing presentation sample: ' + id + '/' + entry.generation);
         }
         return MODEL;
     }
 
+    require(id, generation = 0) {
+        const ENTRY = this.#entry(id, generation);
+        let model = this.#models.get(id);
+        if (!model) {
+            // A caller retaining a display DTO cannot corrupt later sampling.
+            // The numeric point/pose/packed paths read privately into caller
+            // storage without this allocation.
+            model = PresentationContract.freeze(snapshotRenderModel(ENTRY.type, this.#sample(ENTRY, id)));
+            this.#models.set(id, model);
+        }
+        return model;
+    }
+
+    /** Copy a flat numeric schema into reusable packed float storage in
+     * declared field order. No borrowed render model or per-entity DTO leaks. */
+    scalarsInto(id, out, offset = 0, generation = 0) {
+        const ENTRY = this.#entry(id, generation);
+        const PLAN = compileRenderSchema(ENTRY.type);
+        ordinal(offset, 'offset');
+        if (
+            !PLAN.flatNumeric ||
+            !(out instanceof Float32Array || out instanceof Float64Array) ||
+            offset + PLAN.fields.length > out.length
+        ) {
+            throw new TypeError('scalarsInto requires flat numeric fields and sufficient packed float storage');
+        }
+        const MODEL = this.#sample(ENTRY, id);
+        for (let index = 0; index < PLAN.fields.length; index++) {
+            out[offset + index] = MODEL[PLAN.fields[index].name];
+        }
+        return PLAN.fields.length;
+    }
+
+    forEachIdentity(visit) {
+        this.#check();
+        for (const [ID, ENTRY] of this.#roster) {
+            visit(ID, ENTRY.generation);
+        }
+    }
+
     point(id, out, generation = 0) {
-        const MODEL = this.require(id, generation);
+        const MODEL = this.#sample(this.#entry(id, generation), id);
         out.x = finite(MODEL.x, id + '.x');
         out.y = finite(MODEL.y, id + '.y');
         out.z = finite(MODEL.z, id + '.z');
@@ -192,7 +248,7 @@ export class PresentationFrame {
     }
 
     pose(id, point, rotation, generation = 0) {
-        const SOURCE = this.require(id, generation);
+        const SOURCE = this.#sample(this.#entry(id, generation), id);
         point.x = finite(SOURCE.x, id + '.x');
         point.y = finite(SOURCE.y, id + '.y');
         point.z = finite(SOURCE.z, id + '.z');
@@ -208,7 +264,7 @@ export class PresentationFrame {
     }
 
     scalar(id, generation = 0) {
-        return finite(this.require(id, generation).value, id + '.value');
+        return finite(this.#sample(this.#entry(id, generation), id).value, id + '.value');
     }
 
     forEach(visit) {
@@ -290,6 +346,23 @@ export class PresentationSession {
     }
 
     capture(packet, receivedAt, collect) {
+        return this.#capture(packet, receivedAt, collect);
+    }
+
+    /** Shared-node consumers register at creation time and capture the complete
+     * actor list together. Do not accept a hand-filtered actor snapshot. */
+    captureActors(registry, packet, receivedAt) {
+        if (!registry || typeof registry.captureRequired !== 'function' || !packet || packet.entities !== undefined) {
+            throw new TypeError('captureActors requires a registry and a packet header without entities');
+        }
+        const CAPTURE = registry.captureRequired();
+        return this.#capture({ ...packet, entities: CAPTURE.entities }, receivedAt, undefined, {
+            registry,
+            parts: CAPTURE.parts,
+        });
+    }
+
+    #capture(packet, receivedAt, collect, actors) {
         if (!packet || typeof packet !== 'object') {
             throw new TypeError('A presentation packet is required');
         }
@@ -342,13 +415,26 @@ export class PresentationSession {
                     throw new TypeError('Expected unique presentation identity: ' + ID);
                 }
                 ordinal(GENERATION, 'generation');
+                if (
+                    ENTITY.initialSource !== undefined ||
+                    ENTITY.initialTimeMs !== undefined ||
+                    ENTITY.endTimeMs !== undefined
+                ) {
+                    throw new TypeError(
+                        'Sub-tick actor lifetimes require the explicit presentation event or low-level timeline contract',
+                    );
+                }
                 PresentationContract.validate(TYPE, SOURCE);
                 const LAST = PREVIOUS?.get(ID);
                 const PRIOR = LAST?.generation === GENERATION ? LAST : null;
                 if (LAST && GENERATION < LAST.generation) {
                     throw new Error('Presentation generation went backwards: ' + ID);
                 }
-                if (!CHANGED && !PRIOR && this.#history.some((row) => row.roster.get(ID)?.generation === GENERATION)) {
+                if (
+                    !CHANGED &&
+                    !PRIOR &&
+                    this.#history.some((row) => (row.roster.get(ID)?.generation ?? -1) >= GENERATION)
+                ) {
                     throw new Error('Reused presentation identity without a new generation: ' + ID);
                 }
                 if (PRIOR && PRIOR.type !== TYPE) {
@@ -362,13 +448,6 @@ export class PresentationSession {
                 if (IS_POSE) {
                     SIGNS.set(TRACK, POSE);
                 }
-                let initialSource = ENTITY.initialSource;
-                if (initialSource !== undefined) {
-                    PresentationContract.validate(TYPE, initialSource);
-                    if (IS_POSE) {
-                        initialSource = this.#normalizePose(initialSource, POSE, ID);
-                    }
-                }
                 if (!SAME_ROSTER) {
                     ROSTER.set(ID, PRIOR ?? { track: TRACK, generation: GENERATION, type: TYPE });
                 }
@@ -379,9 +458,6 @@ export class PresentationSession {
                 CHANNEL.generation = GENERATION;
                 CHANNEL.type = TYPE;
                 CHANNEL.source = POSE;
-                CHANNEL.initialSource = initialSource;
-                CHANNEL.initialTimeMs = ENTITY.initialTimeMs;
-                CHANNEL.endTimeMs = ENTITY.endTimeMs;
                 CHANNEL.teleport = ENTITY.teleport;
                 CHANNEL.resetFields = ENTITY.resetFields;
                 CHANNEL.pathPoints = ENTITY.pathPoints;
@@ -399,7 +475,7 @@ export class PresentationSession {
             // not keep raw authority/temporary roster references alive.
             for (const CHANNEL of CHANNELS) {
                 if (CHANNEL) {
-                    CHANNEL.source = CHANNEL.initialSource = CHANNEL.resetFields = CHANNEL.pathPoints = undefined;
+                    CHANNEL.source = CHANNEL.resetFields = CHANNEL.pathPoints = undefined;
                 }
             }
         }
@@ -410,7 +486,7 @@ export class PresentationSession {
             this.#history.length = 0;
             this.#firstTime = TIME;
         }
-        const ENTRY = { timeMs: TIME, metadata: META, roster: ROSTER };
+        const ENTRY = { timeMs: TIME, metadata: META, roster: ROSTER, actors };
         if (this.#history.at(-1)?.timeMs === TIME) {
             this.#history[this.#history.length - 1] = ENTRY;
         } else {

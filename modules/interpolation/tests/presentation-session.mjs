@@ -293,32 +293,92 @@ class SessionCases {
         assert.ok(observed > 100, 'real attachment lifetimes were displayed');
     }
 
+    static retainedModelsAndPackedFields() {
+        const SESSION = new PresentationSession({ stepMs: 50, metadataType: Metadata });
+        assert.ok(SessionCases.capture(SESSION, 0, 'born', 5));
+        SESSION.frame(0);
+        SESSION.frame(40);
+        assert.ok(SessionCases.capture(SESSION, 50, 'move', 5));
+        const FRAME = SESSION.frame(75);
+        const MODEL = FRAME.require('root', 5);
+        const PACKED = new Float32Array(3);
+        assert.equal(FRAME.scalarsInto('root', PACKED, 0, 5), 3);
+        assert.deepEqual([...PACKED], [2.5, 2, 0]);
+        assert.ok(Object.isFrozen(MODEL));
+        const LATER = SESSION.frame(90);
+        assert.equal(MODEL.x, 2.5, 'retained frame model does not mutate');
+        assert.throws(() => {
+            MODEL.x = 999;
+        }, TypeError);
+        assert.equal(LATER.require('root', 5).x, 4);
+        assert.ok(SessionCases.capture(SESSION, 100, 'gone', 5, false));
+        assert.throws(() => SessionCases.capture(SESSION, 150, 'older', 4), /new generation/);
+        assert.throws(
+            () =>
+                SESSION.capture({ timeMs: 150, metadata: { active: true, phase: 'flash' } }, 150, (roster) =>
+                    roster.register('flash', PointRenderObject, { x: 4, y: 0, z: 0 }, 0, {
+                        initialTimeMs: 110,
+                        initialSource: { x: 0, y: 0, z: 0 },
+                        endTimeMs: 140,
+                    }),
+                ),
+            /Sub-tick actor lifetimes/,
+        );
+        assert.equal(SESSION.latestTime, 100);
+    }
+
     static registry() {
         const ACTORS = new ActorRegistry({ adapter: NodePose });
         const ROOT = { x: 0 },
-            HAND = { x: 10 };
-        ACTORS.create(ROOT).add(HAND);
+            HAND = { x: 10 },
+            SECOND = { x: 100 };
+        const FIRST = ACTORS.create(ROOT);
+        FIRST.add(HAND);
         const SESSION = new PresentationSession({ stepMs: 50 });
-        SESSION.capture({ timeMs: 0, entities: ACTORS.capture() }, 0);
+        SESSION.captureActors(ACTORS, { timeMs: 0 }, 0);
+        SESSION.frame(0);
+        SESSION.frame(40);
         ROOT.x = 20;
         HAND.x = 30;
-        SESSION.capture({ timeMs: 50, entities: ACTORS.capture() }, 50);
+        SESSION.captureActors(ACTORS, { timeMs: 50 }, 50);
         SESSION.present(75, (frame) =>
-            ACTORS.presentRequired(frame, () => {
+            ACTORS.presentRequired(frame, (roots, parts) => {
+                assert.deepEqual(roots, [ROOT]);
+                assert.deepEqual(parts, [ROOT, HAND]);
                 assert.equal(ROOT.x, 10);
                 assert.equal(HAND.x, 20);
             }),
         );
         assert.equal(ROOT.x, 20);
         assert.equal(HAND.x, 30);
-        // Fault injection: a new capture accidentally drops a registered part.
-        SESSION.capture({ timeMs: 100, entities: ACTORS.capture().slice(0, 1) }, 100);
+        ACTORS.create(SECOND);
+        SESSION.captureActors(ACTORS, { timeMs: 100 }, 100);
+        SESSION.present(100, (frame) => ACTORS.presentRequired(frame, (roots) => assert.deepEqual(roots, [ROOT])));
+        SESSION.present(150, (frame) =>
+            ACTORS.presentRequired(frame, (roots) => assert.deepEqual(roots, [ROOT, SECOND])),
+        );
+        ACTORS.destroy(SECOND);
+        SESSION.captureActors(ACTORS, { timeMs: 150 }, 150);
+        SESSION.present(150, (frame) =>
+            ACTORS.presentRequired(frame, (roots) => assert.deepEqual(roots, [ROOT, SECOND])),
+        );
+        SESSION.present(200, (frame) => ACTORS.presentRequired(frame, (roots) => assert.deepEqual(roots, [ROOT])));
+        FIRST.reset();
+        SESSION.captureActors(ACTORS, { timeMs: 200 }, 200);
+        SESSION.present(200, (frame) => ACTORS.presentRequired(frame, (roots) => assert.deepEqual(roots, [ROOT])));
+        SESSION.present(250, (frame) => ACTORS.presentRequired(frame, (roots) => assert.deepEqual(roots, [ROOT])));
+        // Fault injection: hand-filtering a registered capture must not masquerade as the bound automatic roster.
+        assert.throws(
+            () => SESSION.captureActors(ACTORS, { timeMs: 250, entities: ACTORS.capture().slice(0, 1) }, 250),
+            /without entities/,
+        );
+        SESSION.capture({ timeMs: 250, entities: ACTORS.capture().slice(0, 1) }, 250);
         assert.throws(
             () =>
-                SESSION.present(150, (frame) =>
+                SESSION.present(300, (frame) =>
                     ACTORS.presentRequired(frame, () => assert.fail('raw render fallback')),
                 ),
-            /Unregistered presentation channel/,
+            /not bound/,
         );
         assert.equal(ROOT.x, 20);
         assert.equal(HAND.x, 30);
@@ -340,6 +400,7 @@ assert.throws(() => SessionCases.motion(20, 120, true, false, 'raw-blade'), /sha
 for (const ORIGIN of [0, 20546.174, 1000000000.17]) {
     SessionCases.churn(ORIGIN);
 }
+SessionCases.retainedModelsAndPackedFields();
 SessionCases.registry();
 console.log(
     'Presentation contract: strict schema, scoped display, synchronized roster, topology, rollback, jitter and mutation checks passed.',
