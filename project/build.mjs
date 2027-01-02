@@ -190,6 +190,7 @@ const SDK_DEPENDENCIES = {
 const BUNDLED_PACKAGES = {
     // Only the Node PWA generator parses local ESM syntax; runtime dist/pwa.js has no parser.
     'pwa-build': ['node_modules/acorn/'],
+    'presentation-check': ['node_modules/acorn/'],
     'vector-assets': ['node_modules/animejs/'],
     'vector-assets-loader': ['node_modules/@xmldom/xmldom/', 'node_modules/three/'],
 };

@@ -1139,6 +1139,15 @@ export class PresentationRuntime {
             nowMs,
             revision: this.#revision,
             timeMs: DISPLAY_TIME,
+            // Track birth/removal compares in this exact coordinate space.
+            // Discrete consumers must use the same comparison, not a separate
+            // epsilon or rounded logical tick (especially with a nonzero origin).
+            atOrAfter: (timeMs) => {
+                CHECK();
+                finite(timeMs, 'authority timeMs');
+                const SAMPLE_AT = this.#playhead ? this.#origin + DISPLAY_TIME : nowMs - this.#delayMs;
+                return SAMPLE_AT >= this.#origin + timeMs;
+            },
             nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
             /**
              * 같은 revision의 다음 연속 표본에 한해, 시계와 보간 이력이 허용하는 게시 마감을 읽는다.

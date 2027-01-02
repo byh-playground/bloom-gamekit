@@ -629,8 +629,8 @@ console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.t
         GRID.insert(i, 5, 5);
     }
     const EXACT_IDS = [9001, 9002, 9003];
-    for (const id of EXACT_IDS) {
-        GRID.insert(id, 5, 5, 0, true);
+    for (const ID of EXACT_IDS) {
+        GRID.insert(ID, 5, 5, 0, true);
     }
     const OUT = new Int32Array(32);
     const COUNT = GRID.queryCircleInto(5, 5, 5, OUT);
@@ -638,6 +638,14 @@ console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.t
     assert.deepEqual([...OUT.subarray(0, 3)], EXACT_IDS, 'exact items are collected first and never truncated');
 
     const TINY_EXACT = new Int32Array(2);
-    assert.throws(() => GRID.queryCircleInto(5, 5, 5, TINY_EXACT), RangeError, 'overflowing exact items throw RangeError');
-    assert.throws(() => GRID.queryCircleInto(5, 5, 5, OUT, -1, Infinity), RangeError, 'maxResults Infinity throws RangeError on overflow');
+    assert.throws(
+        () => GRID.queryCircleInto(5, 5, 5, TINY_EXACT),
+        RangeError,
+        'overflowing exact items throw RangeError',
+    );
+    assert.throws(
+        () => GRID.queryCircleInto(5, 5, 5, OUT, -1, Infinity),
+        RangeError,
+        'maxResults Infinity throws RangeError on overflow',
+    );
 }

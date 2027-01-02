@@ -1,4 +1,5 @@
 import { compileRenderSchema } from './render-schema.js';
+import { PresentationFrame } from './presentation-session.js';
 
 class ActorRegistryRules {
     static resetParts(parts) {
@@ -38,7 +39,7 @@ export class ActorRegistry {
                 throw new TypeError('pose adapter requires capture and apply');
             }
             compileRenderSchema(type);
-            PARTS.push({ node, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
+            PARTS.push({ node, root, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
             this.#nodes.add(node);
         };
         ADD(root, adapter);
@@ -107,6 +108,21 @@ export class ActorRegistry {
         return this.#entities;
     }
 
+    /** One complete strict capture, including the visual-node lifetime roster.
+     * Capture only once via PresentationSession.captureActors. */
+    captureRequired() {
+        for (const ACTOR of this.#actors.values()) {
+            if (ACTOR.mode === 'predicted') {
+                throw new Error('Predicted nodes must use a declared presentation sample');
+            }
+        }
+        const ENTITIES = this.capture();
+        const PARTS = ENTITIES.map(({ root, node, type, id, generation, restore }) =>
+            Object.freeze({ root, node, type, id, generation, restore }),
+        );
+        return { entities: ENTITIES, parts: Object.freeze(PARTS) };
+    }
+
     /** 루트의 추가 표시 채널(예: 발사체 진행률)을 같은 프레임에서 읽습니다. */
     modelFor(frame, root) {
         const ACTOR = this.#actors.get(root);
@@ -114,6 +130,41 @@ export class ActorRegistry {
     }
 
     /** 동기 draw 동안만 표시 포즈를 적용하고 예외가 나더라도 역순으로 복원합니다. */
+    /** Strict display uses the captured visual-node roster, not the current
+     * authority registry. Draw only the roots/parts supplied to the callback;
+     * removed nodes retain display lifetime until their captured frame expires. */
+    presentRequired(frame, draw) {
+        if (!(frame instanceof PresentationFrame)) {
+            throw new TypeError('A required PresentationSession frame is needed');
+        }
+        if (this.#drawing) {
+            throw new Error('nested actor presentation');
+        }
+        this.#drawing = true;
+        try {
+            const PARTS = frame.actorParts(this);
+            const ROOTS = new Set();
+            for (const PART of PARTS) {
+                const POSE = frame.require(PART.id, PART.generation);
+                PART.type.capture(PART.restore, PART.node, 'restore');
+                this.#applied.push(PART);
+                PART.type.apply(PART.node, POSE);
+                ROOTS.add(PART.root);
+            }
+            const RESULT = draw(
+                [...ROOTS],
+                PARTS.map((part) => part.node),
+            );
+            if (RESULT && typeof RESULT.then === 'function') {
+                throw new TypeError('Actor presentation draw must be synchronous');
+            }
+            return RESULT;
+        } finally {
+            this.#restore();
+        }
+    }
+
+    /** Existing low-level presentation contract for unmigrated consumers. */
     present(frame, draw) {
         if (this.#drawing) {
             throw new Error('nested actor presentation');
@@ -137,11 +188,15 @@ export class ActorRegistry {
             }
             return draw();
         } finally {
-            this.#drawing = false;
-            while (this.#applied.length) {
-                const PART = this.#applied.pop();
-                PART.type.apply(PART.node, PART.restore);
-            }
+            this.#restore();
+        }
+    }
+
+    #restore() {
+        this.#drawing = false;
+        while (this.#applied.length) {
+            const PART = this.#applied.pop();
+            PART.type.apply(PART.node, PART.restore);
         }
     }
 }

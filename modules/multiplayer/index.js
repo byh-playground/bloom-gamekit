@@ -1,4 +1,4 @@
-import { CorrectionOffset, PresentationRuntime, RenderObject } from '../interpolation/index.js';
+import { CorrectionOffset, PresentationRuntime, PresentationSession, RenderObject } from '../interpolation/index.js';
 import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
 import { createSession } from '../rollback/core.js';
 import { profiles } from '../_rollback-shared/protocol.js';
@@ -6,8 +6,17 @@ import { createLoop } from '../simloop/index.js';
 import { DEFAULT_CONFIRMED_INTERVAL, StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
 
-export { ActorRegistry, TransformPose, SpritePose } from '../interpolation/index.js';
-export { CorrectionOffset, PresentationRuntime, RenderObject };
+export {
+    ActorRegistry,
+    TransformPose,
+    SpritePose,
+    PresentationFrame,
+    PresentationRoster,
+    PointRenderObject,
+    PoseRenderObject,
+    ScalarRenderObject,
+} from '../interpolation/index.js';
+export { CorrectionOffset, PresentationRuntime, PresentationSession, RenderObject };
 export { createMultiplayerInputBridge } from './input-bridge.js';
 export * from '../region-sync/index.js';
 export { createAuthorityTickClock } from './authority-tick-clock.js';
@@ -213,13 +222,14 @@ export class MultiplayerController {
             MAX_RESERVE,
         );
         const BASE = MultiplayerController.#number(
-            presentation.delayMs ?? TICK_MS,
+            presentation.delayMs ?? PresentationSession.timing(TICK_MS, true).delayMs,
             'delayMs',
             TICK_MS / 16,
             TICK_MS * 16,
         );
         const UPPER = MultiplayerController.#number(
-            presentation.adaptiveMaxDelayMs ?? Math.max(BASE, TICK_MS * 2.5),
+            presentation.adaptiveMaxDelayMs ??
+                PresentationSession.timing(TICK_MS, true, { delayMs: BASE }).adaptiveMaxDelayMs,
             'adaptiveMaxDelayMs',
             BASE,
             TICK_MS * 16,
@@ -503,6 +513,20 @@ export class MultiplayerController {
 
     createPresentation() {
         return this.#settings.presentation ? new PresentationRuntime(this.#settings.presentation) : null;
+    }
+
+    /** Strict common local/online display contract; discrete games have no moving timeline. */
+    createPresentationSession({ metadataType } = {}) {
+        const TIMING = this.#settings.presentation;
+        return TIMING
+            ? new PresentationSession({
+                  stepMs: TIMING.stepMs,
+                  delayMs: TIMING.delayMs,
+                  adaptiveMaxDelayMs: TIMING.adaptiveMaxDelayMs,
+                  networked: true,
+                  metadataType,
+              })
+            : null;
     }
 
     connectionPhase(connection, hidden = false) {
