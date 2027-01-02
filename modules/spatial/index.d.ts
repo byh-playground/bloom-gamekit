@@ -52,7 +52,7 @@ export class UniformGrid<Item = number> {
      * Appends an item to the bucket of its cell. On a tracked grid an item that is already present is removed first.
      * Throws on a NaN coordinate when `outside` is `'clamp'`.
      */
-    insert(item: Item, x: number, y: number, group?: number): void;
+    insert(item: Item, x: number, y: number, group?: number, exact?: boolean): void;
     /**
      * Moves an item to the cell of (x, y) when its cell changed (remove, then append to the new cell).
      * Does nothing when the cell and group are unchanged. An unknown item is inserted. Needs `track`.
@@ -94,7 +94,7 @@ export class UniformGrid<Item = number> {
         maxX: number,
         maxY: number,
         out: Int32Array | Uint32Array | number[],
-        group?: number,
+        group?: number, maxResults?: number,
     ): number;
     /** `queryRectInto(x - radius, y - radius, x + radius, y + radius, out, group)`. */
     queryCircleInto(
@@ -102,7 +102,7 @@ export class UniformGrid<Item = number> {
         y: number,
         radius: number,
         out: Int32Array | Uint32Array | number[],
-        group?: number,
+        group?: number, maxResults?: number,
     ): number;
     /**
      * The items of a cell (an empty array when unused). Valid until the next change; do not modify. On a plain grid
