@@ -638,8 +638,16 @@ console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.t
     assert.deepEqual([...OUT.subarray(0, 3)], EXACT_IDS, 'exact items are collected first and never truncated');
 
     const TINY_EXACT = new Int32Array(2);
-    assert.throws(() => GRID.queryCircleInto(5, 5, 5, TINY_EXACT), RangeError, 'overflowing exact items throw RangeError');
-    assert.throws(() => GRID.queryCircleInto(5, 5, 5, OUT, -1, Infinity), RangeError, 'maxResults Infinity throws RangeError on overflow');
+    assert.throws(
+        () => GRID.queryCircleInto(5, 5, 5, TINY_EXACT),
+        RangeError,
+        'overflowing exact items throw RangeError',
+    );
+    assert.throws(
+        () => GRID.queryCircleInto(5, 5, 5, OUT, -1, Infinity),
+        RangeError,
+        'maxResults Infinity throws RangeError on overflow',
+    );
 }
 // ---------- Deterministic O(1) bucket rotation: determinism, fairness, exact invariance ----------
 {
@@ -671,5 +679,9 @@ console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.t
             SEEN.add(RES.items[i]);
         }
     }
-    assert.equal(SEEN.size > 60, true, `expected anti-starvation coverage > 60/100 across ticks 0..24, got ${SEEN.size}`);
+    assert.equal(
+        SEEN.size > 60,
+        true,
+        `expected anti-starvation coverage > 60/100 across ticks 0..24, got ${SEEN.size}`,
+    );
 }
