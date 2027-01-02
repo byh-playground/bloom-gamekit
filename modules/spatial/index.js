@@ -136,6 +136,11 @@ export class UniformGrid {
     #plainStart = null;
     #plainCount = 0;
     #plainDirty = false;
+    #exactIds = [];
+    #exactX = [];
+    #exactY = [];
+    #exactGroup = [];
+    #exactCount = 0;
     #cellScratch = [];
 
     /**
@@ -217,6 +222,7 @@ export class UniformGrid {
             this.#usedCount = 0;
             this.#plainCount = 0;
             this.#plainDirty = true;
+            this.#exactCount = 0;
             return;
         }
         const CELLS = this.#cells,
@@ -246,6 +252,7 @@ export class UniformGrid {
         } else if (this.#mode === MODE_IDENTITY) {
             this.#itemCells.clear();
         }
+        this.#exactCount = 0;
     }
 
     /**
@@ -270,7 +277,11 @@ export class UniformGrid {
      * @param {number} y
      * @param {number} [group=0]
      */
-    insert(item, x, y, group = 0) {
+    insert(item, x, y, group = 0, exact = false) {
+        if (exact) {
+            this.#insertExact(item, x, y, group);
+            return;
+        }
         if (this.#plain && group === 0) {
             this.#insertPlain(item, x, y);
         } else if (this.#indexed) {
@@ -278,6 +289,47 @@ export class UniformGrid {
         } else {
             this.#insertGeneral(item, x, y, group);
         }
+    }
+
+    #insertExact(item, x, y, group) {
+        if (this.#clamp && (!Number.isFinite(x) || !Number.isFinite(y))) {
+            throw new RangeError('UniformGrid coordinate must be finite.');
+        }
+        if (this.groups > 0 && (group < 0 || group >= this.groups)) {
+            throw new RangeError('UniformGrid group is out of range.');
+        }
+        const AT = this.#exactCount++;
+        this.#exactIds[AT] = item;
+        this.#exactX[AT] = x;
+        this.#exactY[AT] = y;
+        this.#exactGroup[AT] = group;
+    }
+
+    #collectExactInto(minX, minY, maxX, maxY, out, group) {
+        const TOTAL = this.#exactCount;
+        if (TOTAL === 0) {
+            return 0;
+        }
+        const IDS = this.#exactIds,
+            XS = this.#exactX,
+            YS = this.#exactY,
+            GROUPS = this.#exactGroup;
+        const FILTER = group >= 0;
+        let count = 0;
+        for (let i = 0; i < TOTAL; i++) {
+            if (FILTER && GROUPS[i] !== group) {
+                continue;
+            }
+            const X = XS[i],
+                Y = YS[i];
+            if (X >= minX && X <= maxX && Y >= minY && Y <= maxY) {
+                if (count >= out.length) {
+                    throw new RangeError('UniformGrid queryRectInto out is too short for exact items.');
+                }
+                out[count++] = IDS[i];
+            }
+        }
+        return count;
     }
 
     #insertPlain(item, x, y) {
@@ -503,12 +555,18 @@ export class UniformGrid {
      * 번호일 때(track `false`·`'index'`) 쓰며, 결과 길이가 들쭉날쭉해도 배열을 다시 만들지 않습니다. `out`이 모자라면
      * `RangeError`입니다(항목 수 이상으로 잡아 두면 모자라지 않습니다).
      */
-    queryRectInto(minX, minY, maxX, maxY, out, group = NONE) {
+    queryRectInto(minX, minY, maxX, maxY, out, group = NONE, maxResults = 16) {
         if (this.#mode === MODE_IDENTITY) {
             throw new TypeError("UniformGrid queryRectInto needs integer items (track false or 'index').");
         }
+        const EXACT_COUNT = this.#collectExactInto(minX, minY, maxX, maxY, out, group);
+        const LIMITED = Number.isFinite(maxResults);
+        const TOTAL_LIMIT = LIMITED ? EXACT_COUNT + Math.min(Math.max(0, maxResults), out.length - EXACT_COUNT) : -1;
+        if (LIMITED && EXACT_COUNT >= TOTAL_LIMIT) {
+            return EXACT_COUNT;
+        }
         if (this.#plain && group < 0) {
-            return this.#collectPlainInto(this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out);
+            return this.#collectPlainInto(this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out, EXACT_COUNT, TOTAL_LIMIT);
         }
         const BUCKETS = this.#bucketsFor(group);
         if (this.#clamp) {
@@ -519,12 +577,14 @@ export class UniformGrid {
                 this.cellX(maxX),
                 this.cellY(maxY),
                 out,
+                EXACT_COUNT,
+                TOTAL_LIMIT,
             );
         }
         if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
-            return 0;
+            return EXACT_COUNT;
         }
-        let count = 0;
+        let count = EXACT_COUNT;
         if (maxX >= this.originX && maxY >= this.originY && minX < this.#worldMaxX && minY < this.#worldMaxY) {
             count = this.#collectCellsInto(
                 BUCKETS,
@@ -533,7 +593,12 @@ export class UniformGrid {
                 Math.min(this.#maxCol, this.cellX(maxX)),
                 Math.min(this.#maxRow, this.cellY(maxY)),
                 out,
+                EXACT_COUNT,
+                TOTAL_LIMIT,
             );
+            if (LIMITED && count >= TOTAL_LIMIT) {
+                return count;
+            }
         }
         const OVERFLOW = this.#cells[this.cellTotal];
         if (OVERFLOW !== undefined) {
@@ -542,18 +607,24 @@ export class UniformGrid {
                     Y = this.#overflowY[i];
                 if (X >= minX && X <= maxX && Y >= minY && Y <= maxY) {
                     if (count >= out.length) {
+                        if (LIMITED) {
+                            return count;
+                        }
                         throw new RangeError('UniformGrid queryRectInto out is too short.');
                     }
                     out[count++] = OVERFLOW[i];
+                    if (LIMITED && count >= TOTAL_LIMIT) {
+                        return count;
+                    }
                 }
             }
         }
         return count;
     }
 
-    /** `queryCircle`의 정수 배열판입니다. `queryRectInto(x - r, y - r, x + r, y + r, out, group)`와 같습니다. */
-    queryCircleInto(x, y, radius, out, group = NONE) {
-        return this.queryRectInto(x - radius, y - radius, x + radius, y + radius, out, group);
+    /** `queryCircle`의 정수 배열판입니다. `queryRectInto(x - r, y - r, x + r, y + r, out, group, maxResults)`와 같습니다. */
+    queryCircleInto(x, y, radius, out, group = NONE, maxResults = 16) {
+        return this.queryRectInto(x - radius, y - radius, x + radius, y + radius, out, group, maxResults);
     }
 
     /**
@@ -982,9 +1053,10 @@ export class UniformGrid {
         }
     }
 
-    #collectCellsInto(buckets, x0, y0, x1, y1, out) {
+    #collectCellsInto(buckets, x0, y0, x1, y1, out, startCount = 0, limit = -1) {
         const COLS = this.cols;
-        let count = 0;
+        const LIMITED = limit >= 0;
+        let count = startCount;
         for (let cy = y0; cy <= y1; cy++) {
             const ROW = cy * COLS;
             for (let cx = x0; cx <= x1; cx++) {
@@ -992,34 +1064,55 @@ export class UniformGrid {
                 if (BUCKET === undefined) {
                     continue;
                 }
-                if (count + BUCKET.length > out.length) {
-                    throw new RangeError('UniformGrid queryRectInto out is too short.');
-                }
-                for (let i = 0; i < BUCKET.length; i++) {
-                    out[count++] = BUCKET[i];
+                if (LIMITED) {
+                    const TAKE = Math.min(BUCKET.length, limit - count);
+                    for (let i = 0; i < TAKE; i++) {
+                        out[count++] = BUCKET[i];
+                    }
+                    if (count >= limit) {
+                        return count;
+                    }
+                } else {
+                    if (count + BUCKET.length > out.length) {
+                        throw new RangeError('UniformGrid queryRectInto out is too short.');
+                    }
+                    for (let i = 0; i < BUCKET.length; i++) {
+                        out[count++] = BUCKET[i];
+                    }
                 }
             }
         }
         return count;
     }
 
-    #collectPlainInto(x0, y0, x1, y1, out) {
+    #collectPlainInto(x0, y0, x1, y1, out, startCount = 0, limit = -1) {
         if (this.#plainDirty) {
             this.#buildPlain();
         }
         const COLS = this.cols,
             START = this.#plainStart,
             ITEMS = this.#plainItems;
-        let count = 0;
+        const LIMITED = limit >= 0;
+        let count = startCount;
         for (let cy = y0; cy <= y1; cy++) {
             const ROW = cy * COLS,
                 FROM = START[ROW + x0],
                 END = START[ROW + x1 + 1];
-            if (count + END - FROM > out.length) {
-                throw new RangeError('UniformGrid queryRectInto out is too short.');
-            }
-            for (let k = FROM; k < END; k++) {
-                out[count++] = ITEMS[k];
+            if (LIMITED) {
+                const TAKE = Math.min(END - FROM, limit - count);
+                for (let k = 0; k < TAKE; k++) {
+                    out[count++] = ITEMS[FROM + k];
+                }
+                if (count >= limit) {
+                    return count;
+                }
+            } else {
+                if (count + END - FROM > out.length) {
+                    throw new RangeError('UniformGrid queryRectInto out is too short.');
+                }
+                for (let k = FROM; k < END; k++) {
+                    out[count++] = ITEMS[k];
+                }
             }
         }
         return count;

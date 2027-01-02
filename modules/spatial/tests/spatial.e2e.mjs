@@ -621,3 +621,23 @@ assert.deepEqual(
     EXPECTED,
 );
 console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.toString(16));
+
+// ---------- Unified mixed pool: exact side-index + bounded swarm cap ----------
+{
+    const GRID = new UniformGrid({ cellSize: 10, width: 40, height: 30, outside: 'clamp', track: false });
+    for (let i = 0; i < 1000; i++) {
+        GRID.insert(i, 5, 5);
+    }
+    const EXACT_IDS = [9001, 9002, 9003];
+    for (const id of EXACT_IDS) {
+        GRID.insert(id, 5, 5, 0, true);
+    }
+    const OUT = new Int32Array(32);
+    const COUNT = GRID.queryCircleInto(5, 5, 5, OUT);
+    assert.equal(COUNT, 19, 'all 3 exact items + 16 bounded swarm items');
+    assert.deepEqual([...OUT.subarray(0, 3)], EXACT_IDS, 'exact items are collected first and never truncated');
+
+    const TINY_EXACT = new Int32Array(2);
+    assert.throws(() => GRID.queryCircleInto(5, 5, 5, TINY_EXACT), RangeError, 'overflowing exact items throw RangeError');
+    assert.throws(() => GRID.queryCircleInto(5, 5, 5, OUT, -1, Infinity), RangeError, 'maxResults Infinity throws RangeError on overflow');
+}
