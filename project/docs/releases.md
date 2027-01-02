@@ -1,3 +1,8 @@
+## v0.89.0 (2027-01-03)
+
+- [공통 표시 계약](../../modules/interpolation/README.md#소비-게임의-기본-진입점-presentationsession): `PresentationSession`이 싱글/멀티의 같은 보간 진입점과 표시 roster, 누락·미정의 필드 오류, 동일 시각의 위치·quaternion·scalar, 분리된 이벤트 metadata를 제공한다. 기존 저수준 런타임 계약은 유지한다.
+- [표시 경계 정적 검사](../../modules/quality/presentation-architecture.md)를 Node 배포 도구로 지원한다. 대표 소비 게임에서 양쪽 ingress와 실제 렌더 sink를 검사하고 결함 주입 회귀를 CI에서 실행한다.
+
 ## v0.87.7 (2027-01-01)
 
 - [기본 온라인 로비](../../modules/transport/README.md#기본-온라인-로비)에서 친구 초대를 기다릴 때 모바일 공유창이나 다른 앱에서 돌아오면 같은 링크로 다시 연결합니다. 새로고침한 탭은 원래 역할과 만료 시각을 복원합니다. 자체 화면에는 InviteSession을 제공합니다. 2인 초대의 참가자도 링크의 남은 시간 전체를 사용합니다.

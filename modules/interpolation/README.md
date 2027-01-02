@@ -9,6 +9,67 @@
 - 고정 tick 시뮬레이션의 결과를 **렌더 프레임 사이에서 부드럽게** 그리고 싶을 때. 새 snapshot이 와도 지금 그리던 곡선에서 이어 갑니다(continuous retarget).
 - 그려지는 객체의 필드별 보간 방식(위치·선형·각도 등)을 스키마 하나로 정하고 싶을 때(`RenderObject.renderSchema`).
 
+## 소비 게임의 기본 진입점: PresentationSession
+
+싱글과 온라인에서 동일한 표시 경로를 사용한다. 두 권위의 실행/수신 주기만 설정에서 바꾼다. 생존 유닛·부속품의 전체 목록을 틱마다 전달하면 등록과 제거를 런타임이 관리한다. 실제 그리기에서는 같은 `PresentationFrame`의 선언된 값만 읽는다. 원본을 복사한 뒤 보간할 수 있는 필드만 덮어쓰는 fallback은 허용하지 않는다.
+
+```js
+import { PresentationSession, RenderObject } from '@gamekit/interpolation';
+
+class WorldDisplayState extends RenderObject {
+    static renderSchema = { phase: this.STEP, actors: this.STEP };
+}
+
+// stepMs는 게임의 권위 틱 계약에서 가져온다. 표시는 한 틱 지연이 기본,
+// 온라인 수신 지터에는 최대 2.5틱 목표로 적응한다.
+const presentation = new PresentationSession({
+    stepMs: authorityStepMs,
+    networked: online,
+    metadataType: WorldDisplayState,
+});
+
+// Worker에서 수신한 전체 snapshot의 표현 필드만 즉시 추출한다.
+// 이동 좌표를 metadata로 넣거나 원본을 렌더러에 넘기지 않는다.
+presentation.capture(
+    {
+        timeMs: snapshot.timeMs,
+        revision: snapshot.revision,
+        sequence: snapshot.sequence,
+        mode: snapshot.mode,
+        metadata: {
+            phase: snapshot.phase,
+            actors: snapshot.actors.map((a) => ({ id: a.id, generation: a.generation })),
+        },
+    },
+    receivedAtMs,
+    (roster) => {
+        for (const actor of snapshot.actors) {
+            roster.point(actor.id + ':root', actor.position, actor.generation);
+            roster.pose(actor.id + ':hand', actor.hand, actor.handRotation, actor.generation);
+            roster.scalar(actor.id + ':aim', actor.aim, actor.generation);
+        }
+    },
+);
+
+// 초기 표시 프레임이 준비되기 전에는 draw 콜백이 실행되지 않는다.
+presentation.present(frameNowMs, (frame) => {
+    for (const actor of frame.metadata.actors) {
+        const root = frame.require(actor.id + ':root', actor.generation);
+        const hand = frame.require(actor.id + ':hand', actor.generation);
+        // 몸체, 부속품, 카메라, 공간 HUD는 이 frame의 값으로 함께 그린다.
+        drawActor(actor.id, root, hand, frame.scalar(actor.id + ':aim', actor.generation));
+    }
+});
+```
+
+- `PresentationRoster.register(id, type, source, generation, options)`는 기존 `RenderObject.renderSchema`를 그대로 사용한다. `point`, `pose`, `scalar`는 각각 위치·정규화 quaternion 자세·연속 scalar의 공통 스키마다. quaternion은 같은 세대에서 부호를 맞추어 보간하고 `frame.pose(id, point, quaternion, generation)`로 단위 길이의 회전을 얻는다. `frame.point`, `frame.scalar`, `frame.require`, `frame.forEach`는 미등록 또는 없는 필드를 원본으로 대체하지 않는다.
+- 지정된 스키마의 모든 필드는 필수이며 미정의 필드·중복 ID·누락 필드·불연속으로 명시하지 않은 세대 재사용은 실패한다. 구조 자체가 바뀌는 값은 별도로 선언한 `STEP`/ `STATE_KEY` metadata(분리·동결된 값) 또는 명시된 새 identity로 다룬다. 표시 metadata의 스키마는 연속값을 허용하지 않는다. 불연속 객체/mesh의 무거운 고정 자료는 안정적인 ID만 metadata에 두고 게임의 asset registry에서 찾는다. 게임 판정, 확정 점수, 명령 유효성은 권위 데이터에서 읽는다.
+- 같은 revision의 오래된 표본은 거부한다. 같은 표시 시각의 새 sequence는 허용한다. 방 전환·재시작·롤백 snapshot을 새 revision과 `mode: 'reset' | 'load' | 'rollback'`으로 전달한다. 모드 변경 시 기존 session을 버리고 같은 생성 경로를 사용한다. 초기 session은 한 틱 준비 시간을 기다리며, 명시한 reset에서만 초기 표본을 즉시 맞춘다. 소유자가 교체되면 generation을 올린다.
+- `present(now, draw)`는 동기 호출 한 번으로 frame을 열고 닫는다. `frame(now)`를 직접 쓰는 어댑터도 다음 capture/frame 전까지만 유효한 표시 모델을 읽는다. 표시 모델은 영구 상태나 리플레이 원본으로 보관하지 않는다. 이력은 최대 지연+정해진 작은 여유분으로 제한하고 안정적인 roster/패킷 배열을 재사용한다.
+- 렌더 노드가 시뮬레이션 노드와 동일한 기존 방식은 `ActorRegistry.create/add` 등록을 유지한다. `presentation.capture({ ...header, entities: actors.capture() }, now)` 후 `presentation.present(now, frame => actors.presentRequired(frame, draw))`로 모든 등록 노드의 실제 표시값을 요구한다. topology가 바뀔 때는 지연된 frame에 존재하는 actor만 화면 목록에 포함한다. 아직 표시 시각에 없는 노드를 원본으로 그리지 않는다. 분리된 Worker snapshot 방식은 위 roster adapter가 표시 topology를 직접 소유한다.
+- 기존 `PresentationRuntime`/ `ActorRegistry.present`는 이미 배포된 게임의 저수준 계약을 유지한다. 새 연속 이동 게임과 이번 대표 소비 게임에는 위 strict session 경계와 [아키텍처 검사](../quality/presentation-architecture.md)를 기본으로 사용한다. 기존 제품에 일괄 강제하지 않는다. `MultiplayerController.createPresentationSession({metadataType})`도 같은 시간 설정을 사용한다.
+- 실제 렌더에서 10/20/60TPS와 60/120fps의 움직이는 actor를 비교하고, 지터·reset·롤백·동적 spawn/부속품 누락을 재현한다. 예상 채널을 고의로 제거하거나 raw 좌표로 바꿔 테스트가 실패하는지 확인한다. `node modules/interpolation/tests/presentation-session.mjs`는 strict schema, roster, 붙은 quaternion 포즈, topology와 시간 경계 및 mutation 실패의 공통 회귀다.
+
 ## 액터 생성과 함께 보간 등록
 
 소울모리처럼 시뮬레이션과 화면이 노드를 공유하면 생성 함수에서 한 번 등록합니다. 같은 번들(interpolation 또는 multiplayer)에서 런타임과 어댑터를 함께 가져오세요.

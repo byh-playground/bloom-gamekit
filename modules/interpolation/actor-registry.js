@@ -1,4 +1,5 @@
 import { compileRenderSchema } from './render-schema.js';
+import { PresentationFrame } from './presentation-session.js';
 
 class ActorRegistryRules {
     static resetParts(parts) {
@@ -115,6 +116,19 @@ export class ActorRegistry {
 
     /** 동기 draw 동안만 표시 포즈를 적용하고 예외가 나더라도 역순으로 복원합니다. */
     present(frame, draw) {
+        return this.#present(frame, draw, false);
+    }
+
+    /** Hardened path: nodes spawned through create/add must have a declared
+     * sample in the active PresentationSession frame. No raw fallback. */
+    presentRequired(frame, draw) {
+        if (!(frame instanceof PresentationFrame)) {
+            throw new TypeError('A required PresentationSession frame is needed');
+        }
+        return this.#present(frame, draw, true);
+    }
+
+    #present(frame, draw, required) {
         if (this.#drawing) {
             throw new Error('nested actor presentation');
         }
@@ -123,10 +137,13 @@ export class ActorRegistry {
             if (frame) {
                 for (const ACTOR of this.#actors.values()) {
                     if (ACTOR.mode === 'predicted') {
+                        if (required) {
+                            throw new Error('Predicted nodes must use a declared presentation sample');
+                        }
                         continue;
                     }
                     for (const PART of ACTOR.parts) {
-                        const POSE = frame.modelFor(PART.source);
+                        const POSE = required ? frame.require(PART.id, PART.generation) : frame.modelFor(PART.source);
                         if (POSE) {
                             PART.type.capture(PART.restore, PART.node, 'restore');
                             this.#applied.push(PART);

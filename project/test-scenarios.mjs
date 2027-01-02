@@ -96,6 +96,7 @@ const SUITES = {
         'modules/behavior/tests/combat-flow.mjs',
         'modules/quality/tests/quality.mjs',
         'modules/quality/tests/motion.mjs',
+        'modules/interpolation/tests/presentation-session.mjs',
         'project/previews.mjs',
         'modules/rollback/scripts/local-fastpath-browser.mjs',
         'project/tests/browser.e2e.mjs',
