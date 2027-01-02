@@ -84,3 +84,7 @@ const result = evaluateMotionTrace(contract, rec.snapshot());
 전체 게임 판정과 시나리오 판정을 구분한다. scope=false는 **이 시나리오의 검수 범위 밖**일 뿐 게임에 비해당이라는 뜻이 아니다. G1/G3 집계 시 플레이어에게 물리로 표현한 이동/입력→회복, 접지/낙하, 같은 힘·다른 질량, 마찰/정지거리, 타격/회수가 빠졌으면 unmeasuredRequirements에 명시한다. 하나라도 남으면 집계는 통과할 수 없다. 적합하지 않은 장르의 물리 요소는 원본 기획과 제외 사유를 남긴다. 진단 파일은 서명이 아니며 계약·센서 출처를 사람이 검토해야 한다.
 
 dynamics의 impulse-pair 모드는 외력이 하나뿐인 통제된 한 틱에서 동일한 J에 서로 다른 질량 m을 적용했을 때 관측 Δv가 J/m인지 검사한다. 마찰에 따른 정지거리, 전체 반응→회복 구간, 지지면 착지의 전용 자동판정 및 주관적 게임필 평가는 아직 지원하지 않는다. 스냅샷이 쌓였다는 이유로 통과시키지 않는다.
+
+## 소비 게임의 프레젠테이션 경계 정적 검사
+
+게임성 점수와 별개로 [presentation-check.mjs](./presentation-architecture.md)는 선언한 single/online presentation 경계의 AST/import graph 및 raw pose 우회 위험을 검사한다. pin한 dist를 소비 프로젝트 CI에서 직접 실행할 수 있다.

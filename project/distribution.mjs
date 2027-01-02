@@ -219,6 +219,7 @@ export const NODE_TOOLS = Object.freeze([
     Object.freeze({ name: 'boot-build', source: 'modules/boot/build.js' }),
     Object.freeze({ name: 'debug-scene', source: 'modules/debug-tools/scene-runner.js' }),
     Object.freeze({ name: 'quality-gate', source: 'modules/quality/cli.js' }),
+    Object.freeze({ name: 'presentation-check', source: 'modules/quality/presentation-check.mjs' }),
 ]);
 export const BUNDLE_FILES = Object.freeze([
     ...MODULES.map((name) => `${name}.js`),

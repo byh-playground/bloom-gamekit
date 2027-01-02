@@ -149,6 +149,8 @@ simloop는 틱 주기와 렌더 분리를 맡고, 권위 시뮬레이션의 실�
 | 광고를 붙이고 빈도를 제한한다                                  | [bm](./modules/bm/README.md) `createBm` · 어댑터 [mock](./modules/bm/adapters/mock/README.md)·[Google H5](./modules/bm/adapters/google-ads/README.md)·[IMA](./modules/bm/adapters/ima/README.md) | [bm][p-bm]                 | bloom-bounko(`?ads=test`만)                                                   |
 | 인앱 구매와 광고 제거 같은 보유 판정                           | [store](./modules/store/README.md) `createStore` · 어댑터 [mock](./modules/store/adapters/mock/README.md)                                                                                        | [상품 탭][p-store]         |                                                                               |
 
+소비 게임의 프레젠테이션 경계는 [정적 아키텍처 검사](./modules/quality/presentation-architecture.md) `presentation-check.mjs`를 pin해 CI에 연결할 수 있다. 위 quality 점수 판정과 별개다.
+
 `_rollback-shared`는 rollback·deterministic·transport·replay의 내부 구현이라 소비자가 직접 쓰지 않으며 표에 없습니다.
 
 [p-scenario]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/scenario.html
