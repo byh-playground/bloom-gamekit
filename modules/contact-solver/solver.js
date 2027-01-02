@@ -1148,7 +1148,9 @@ export class ContactSolver {
                 B.y[i] - REACH,
                 B.x[i] + REACH,
                 B.y[i] + REACH,
-                CANDIDATES, -1, Infinity,
+                CANDIDATES,
+                -1,
+                Infinity,
             );
         // 후보를 번호 순으로: 결과가 격자 칸 크기·칸 순서와 무관합니다.
         for (let k = 1; k < COUNT; k++) {
@@ -1395,7 +1397,9 @@ export class ContactSolver {
                     B.y[i] - REACH,
                     B.x[i] + REACH,
                     B.y[i] + REACH,
-                    CANDIDATES, -1, Infinity,
+                    CANDIDATES,
+                    -1,
+                    Infinity,
                 ),
                 ROW = B.group[i] * GROUPS;
             for (let k = 0; k < COUNT; k++) {
@@ -1539,7 +1543,9 @@ export class ContactSolver {
                     B.y[i] - REACH,
                     B.x[i] + REACH,
                     B.y[i] + REACH,
-                    CANDIDATES, -1, Infinity,
+                    CANDIDATES,
+                    -1,
+                    Infinity,
                 ),
                 ROW = B.group[i] * GROUPS;
             for (let k = 0; k < COUNT; k++) {

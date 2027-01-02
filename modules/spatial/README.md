@@ -102,7 +102,7 @@ const result = this.unitSpatial.queryCircle(x, y, r, out, StrategySim.spatialGro
 | 버킷 안                                  | `insert` 순서. `remove`·`move`는 빼는 자리에 **마지막 항목이 옮겨 오고**(swap-remove), 옮긴 항목은 새 칸 버킷의 끝에 붙습니다. 칸이 그대로면 순서도 그대로입니다.                                      |
 | `queryRect`·`queryCircle`                | 덮는 칸을 **행 우선**(y 바깥·x 안쪽, 칸 번호 오름차순)으로, 칸 안은 버킷 순서. `'overflow'`는 그 뒤에 보관 순서(swap-remove 포함)로 사각형 안의 보관 항목.                                             |
 | `queryCircle(x, y, r)`                   | `queryRect(x - r, y - r, x + r, y + r)`와 같은 부동소수 계산입니다. 원 안의 항목이 아니라 외접 사각형이 덮는 칸의 후보입니다.                                                                          |
-| `queryRectInto`·`queryCircleInto`        | `queryRect`·`queryCircle`과 같은 후보·순서를 정수 배열(`Int32Array` 등) `out`의 앞에서부터 쓰고 개수를 돌려줍니다. 정수 항목(track `false`·`'index'`)용이고 `out`이 모자라면 `RangeError`입니다.      Unified mixed-pool: `insert(..., exact = true)` items are collected first from the internal side-index and never truncated (`RangeError` if `out` is too short); normal swarm items are capped at `maxResults = 16` by default (`Infinity` for unbounded). |
+| `queryRectInto`·`queryCircleInto`        | 혼합 풀 통합 질의. `exact = true` 항목을 먼저 수집(잘리지 않음)하고, 일반 항목은 `maxResults`(기본 `16`)개까지만 씁니다(`Infinity`는 전체, 부족 시 `RangeError`).                                      |
 | `cellItems(key)`                         | 그 칸의 항목(읽기 전용, 다음 변경 전까지). 칸 번호 오름차순으로 훑으면 `queryRect` 전체 칸 순서와 같습니다. plain 격자(아래)에서는 공유 배열에 복사해 돌려주므로 다음 `cellItems` 전까지만 유효합니다. |
 | `itemsInCellOrder(out)`                  | 세계 안 모든 칸의 항목을 칸 번호 순서(칸 안은 버킷 순서)로 `out`에. 칸마다 `cellItems`를 부른 것과 같은 순서이고 보관 항목은 넣지 않습니다. 모든 칸을 훑을 때 씁니다.                                  |
 | `cellRange(minX, minY, maxX, maxY, out)` | 사각형이 덮는 칸 범위 `[x0, y0, x1, y1]`을 `out`에 쓰고, 덮는 칸이 없으면 false. 결과를 복사하지 않고 칸마다 직접 훑을 때 씁니다.                                                                      |
@@ -155,6 +155,7 @@ const result = this.unitSpatial.queryCircle(x, y, r, out, StrategySim.spatialGro
 
 ## 비용과 제한
 
+- **틱 회전 공정성**: `clear(tick)`에 시뮬레이션 틱을 넘기면 상한 질의(`maxResults` 유한)가 공통 `modules/deterministic`의 `statelessRandom(seed, tick)` → `statelessRandom(tickSeed, cellKey)` 오프셋(`options.seed` 또는 `clear(tick, seed)`로 시드 공유)에서 연속 2개 루프로 읽어 특정 앞쪽 ID가 영구적으로 기아 상태에 빠지는 현상을 막고, 같은 틱·삽입 순서에서는 비트 단위로 동일한 결과를 보장합니다(`Infinity` 무제한 질의와 `exact` 사이드 인덱스는 회전하지 않음).
 - `clear`는 사용한 칸의 버킷만 비웁니다(버킷 배열은 재사용). 칸 수가 아니라 쓴 칸 수에 비례합니다.
 - **plain 격자**(`'clamp'`, `track` 없음, `groups` 없음: 틱마다 비우고 다시 넣는 충돌 격자)는 칸별 버킷 배열 대신 CSR(칸별 시작 위치 + 칸 순서 항목 배열)을 씁니다. `insert`는 (칸, 항목)을 평평한 배열 끝에 적기만 하고, 넣거나 비운 뒤 처음 읽을 때 한 번 칸별 개수 → 누적 → 배치로 칸 순서 배열을 만듭니다(칸 안은 넣은 순서 그대로라 순서 계약이 같음). 쌀콩팡 규모(4200×4800, 칸 64, 유닛 600, 비우기·넣기·질의 4패스)에서 틱 시간이 약 15% 줄었습니다(릴리스 노트). 한 행의 칸들이 이어져 있어 `queryRect`는 행마다 한 구간을 복사합니다.
 - `insert`는 칸 하나에 `push`하는 O(1)입니다. `track: false`는 칸 번호 계산과 `push`뿐이라 가장 가볍습니다.

@@ -1,3 +1,4 @@
+import { statelessRandom } from '../deterministic/index.js';
 // 결정론 균일 격자(고정 칸 격자) 두 가지입니다.
 // - UniformGrid: 점 항목을 칸 하나(중심 칸)에 넣고, 사각형/원 후보와 최근접 고리 탐색을 돌려줍니다.
 // - BoundsGrid: 사각형 항목을 겹치는 모든 칸에 넣고, 겹치는 항목을 삽입 순서로 중복 없이 돌려줍니다.
@@ -79,7 +80,7 @@ const MAX_CELL_COUNT = 1 << 24;
 const MAX_ITEM_INDEX = (1 << 24) - 1;
 const MAX_VIEWS = 30;
 const EMPTY = Object.freeze([]);
-const UNIFORM_OPTIONS = ['cellSize', 'width', 'height', 'originX', 'originY', 'outside', 'groups', 'track'];
+const UNIFORM_OPTIONS = ['cellSize', 'width', 'height', 'originX', 'originY', 'outside', 'groups', 'track', 'seed'];
 const BOUNDS_OPTIONS = ['cellSize', 'width', 'height', 'originX', 'originY', 'maxCells', 'views'];
 
 /**
@@ -141,6 +142,9 @@ export class UniformGrid {
     #exactY = [];
     #exactGroup = [];
     #exactCount = 0;
+    #seed = 0;
+    #tick = 0;
+    #tickSeed = 0;
     #cellScratch = [];
 
     /**
@@ -179,6 +183,8 @@ export class UniformGrid {
         this.outside = options.outside;
         this.groups = GROUPS;
         this.track = TRACK;
+        this.#seed = (options.seed ?? 0) >>> 0;
+        this.#tickSeed = statelessRandom(this.#seed, 0);
         this.#clamp = options.outside === 'clamp';
         this.#plain = this.#clamp && TRACK === false && GROUPS === 0;
         this.#indexed = this.#clamp && TRACK === 'index';
@@ -212,8 +218,16 @@ export class UniformGrid {
         return this.#used;
     }
 
-    /** 담긴 항목을 모두 비웁니다. 사용한 칸만 비우고 저장소는 재사용합니다. */
-    clear() {
+    /**
+     * 담긴 항목을 모두 비웁니다. 사용한 칸만 비우고 저장소는 재사용합니다.
+     * `tick`과 선택적 `seed`를 넘기면 결정론 틱 회전 샘플링에 쓰이는 시드를 갱신합니다.
+     * @param {number} [tick=0]
+     * @param {number} [seed=this.#seed]
+     */
+    clear(tick = 0, seed = this.#seed) {
+        this.#seed = seed >>> 0;
+        this.#tick = tick >>> 0;
+        this.#tickSeed = statelessRandom(this.#seed, this.#tick);
         if (this.#plain) {
             const USED = this.#used;
             for (let i = 0; i < this.#usedCount; i++) {
@@ -566,7 +580,15 @@ export class UniformGrid {
             return EXACT_COUNT;
         }
         if (this.#plain && group < 0) {
-            return this.#collectPlainInto(this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out, EXACT_COUNT, TOTAL_LIMIT);
+            return this.#collectPlainInto(
+                this.cellX(minX),
+                this.cellY(minY),
+                this.cellX(maxX),
+                this.cellY(maxY),
+                out,
+                EXACT_COUNT,
+                TOTAL_LIMIT,
+            );
         }
         const BUCKETS = this.#bucketsFor(group);
         if (this.#clamp) {
@@ -602,19 +624,44 @@ export class UniformGrid {
         }
         const OVERFLOW = this.#cells[this.cellTotal];
         if (OVERFLOW !== undefined) {
-            for (let i = 0; i < OVERFLOW.length; i++) {
-                const X = this.#overflowX[i],
-                    Y = this.#overflowY[i];
-                if (X >= minX && X <= maxX && Y >= minY && Y <= maxY) {
-                    if (count >= out.length) {
-                        if (LIMITED) {
+            const OLEN = OVERFLOW.length;
+            if (LIMITED && OLEN > 0) {
+                const START_I = statelessRandom(this.#tickSeed, this.cellTotal) % OLEN;
+                for (let i = START_I; i < OLEN; i++) {
+                    const X = this.#overflowX[i],
+                        Y = this.#overflowY[i];
+                    if (X >= minX && X <= maxX && Y >= minY && Y <= maxY) {
+                        if (count >= out.length) {
                             return count;
                         }
-                        throw new RangeError('UniformGrid queryRectInto out is too short.');
+                        out[count++] = OVERFLOW[i];
+                        if (count >= TOTAL_LIMIT) {
+                            return count;
+                        }
                     }
-                    out[count++] = OVERFLOW[i];
-                    if (LIMITED && count >= TOTAL_LIMIT) {
-                        return count;
+                }
+                for (let i = 0; i < START_I; i++) {
+                    const X = this.#overflowX[i],
+                        Y = this.#overflowY[i];
+                    if (X >= minX && X <= maxX && Y >= minY && Y <= maxY) {
+                        if (count >= out.length) {
+                            return count;
+                        }
+                        out[count++] = OVERFLOW[i];
+                        if (count >= TOTAL_LIMIT) {
+                            return count;
+                        }
+                    }
+                }
+            } else {
+                for (let i = 0; i < OLEN; i++) {
+                    const X = this.#overflowX[i],
+                        Y = this.#overflowY[i];
+                    if (X >= minX && X <= maxX && Y >= minY && Y <= maxY) {
+                        if (count >= out.length) {
+                            throw new RangeError('UniformGrid queryRectInto out is too short.');
+                        }
+                        out[count++] = OVERFLOW[i];
                     }
                 }
             }
@@ -1065,8 +1112,21 @@ export class UniformGrid {
                     continue;
                 }
                 if (LIMITED) {
-                    const TAKE = Math.min(BUCKET.length, limit - count);
-                    for (let i = 0; i < TAKE; i++) {
+                    const BLEN = BUCKET.length;
+                    if (BLEN === 0) {
+                        continue;
+                    }
+                    const NEED = limit - count;
+                    const TAKE = BLEN < NEED ? BLEN : NEED;
+                    const CELL_KEY = ROW + cx;
+                    const START_I = statelessRandom(this.#tickSeed, CELL_KEY) % BLEN;
+                    const FIRST = BLEN - START_I < TAKE ? BLEN - START_I : TAKE;
+                    const END1 = START_I + FIRST;
+                    for (let i = START_I; i < END1; i++) {
+                        out[count++] = BUCKET[i];
+                    }
+                    const REM = TAKE - FIRST;
+                    for (let i = 0; i < REM; i++) {
                         out[count++] = BUCKET[i];
                     }
                     if (count >= limit) {
@@ -1099,9 +1159,23 @@ export class UniformGrid {
                 FROM = START[ROW + x0],
                 END = START[ROW + x1 + 1];
             if (LIMITED) {
-                const TAKE = Math.min(END - FROM, limit - count);
-                for (let k = 0; k < TAKE; k++) {
-                    out[count++] = ITEMS[FROM + k];
+                const RLEN = END - FROM;
+                if (RLEN <= 0) {
+                    continue;
+                }
+                const NEED = limit - count;
+                const TAKE = RLEN < NEED ? RLEN : NEED;
+                const CELL_KEY = ROW + x0;
+                const START_OFF = statelessRandom(this.#tickSeed, CELL_KEY) % RLEN;
+                const FIRST = RLEN - START_OFF < TAKE ? RLEN - START_OFF : TAKE;
+                const MID = FROM + START_OFF;
+                const END1 = MID + FIRST;
+                for (let k = MID; k < END1; k++) {
+                    out[count++] = ITEMS[k];
+                }
+                const REM = FROM + (TAKE - FIRST);
+                for (let k = FROM; k < REM; k++) {
+                    out[count++] = ITEMS[k];
                 }
                 if (count >= limit) {
                     return count;
