@@ -641,3 +641,35 @@ console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.t
     assert.throws(() => GRID.queryCircleInto(5, 5, 5, TINY_EXACT), RangeError, 'overflowing exact items throw RangeError');
     assert.throws(() => GRID.queryCircleInto(5, 5, 5, OUT, -1, Infinity), RangeError, 'maxResults Infinity throws RangeError on overflow');
 }
+// ---------- Deterministic O(1) bucket rotation: determinism, fairness, exact invariance ----------
+{
+    const buildAndQuery = (tick, seed = 12345) => {
+        const GRID = new UniformGrid({ cellSize: 10, width: 40, height: 30, outside: 'clamp', track: false, seed });
+        GRID.clear(tick);
+        for (let i = 0; i < 100; i++) {
+            GRID.insert(i, 5, 5);
+        }
+        GRID.insert(9001, 5, 5, 0, true);
+        GRID.insert(9002, 5, 5, 0, true);
+        const OUT = new Int32Array(32);
+        const COUNT = GRID.queryCircleInto(5, 5, 5, OUT);
+        return { count: COUNT, items: [...OUT.subarray(0, COUNT)] };
+    };
+
+    const RUN_A = buildAndQuery(42, 12345);
+    const RUN_B = buildAndQuery(42, 12345);
+    assert.deepEqual(RUN_A.items, RUN_B.items, 'same tick+seed produces bit-identical output');
+    assert.equal(RUN_A.count, 18, '2 exact + 16 swarm');
+    assert.deepEqual(RUN_A.items.slice(0, 2), [9001, 9002], 'exact items always returned first');
+
+    const SEEN = new Set();
+    for (let t = 0; t <= 24; t++) {
+        const RES = buildAndQuery(t, 12345);
+        assert.equal(RES.count, 18);
+        assert.deepEqual(RES.items.slice(0, 2), [9001, 9002]);
+        for (let i = 2; i < RES.count; i++) {
+            SEEN.add(RES.items[i]);
+        }
+    }
+    assert.equal(SEEN.size > 60, true, `expected anti-starvation coverage > 60/100 across ticks 0..24, got ${SEEN.size}`);
+}
