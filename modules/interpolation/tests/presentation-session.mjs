@@ -134,6 +134,11 @@ class SessionCases {
         assert.equal(OLD.metadata.phase, 'old');
         assert.ok(Number.isFinite(OLD.require('root', 0).x));
         assert.throws(() => OLD.require('root', 1), /Unregistered/);
+        // At a fractional display frame immediately before attachment birth, metadata must not select a not-yet-visible track.
+        const EDGE = SESSION.frame(150 - 1e-8);
+        assert.equal(EDGE.metadata.phase, 'old');
+        assert.ok(EDGE.has('root', 0));
+        EDGE.require('root', 0);
         const NEXT = SESSION.frame(150);
         assert.ok(NEXT.has('root', 1));
         assert.equal(NEXT.metadata.phase, 'new');
@@ -223,6 +228,71 @@ class SessionCases {
         console.log({ tps, fps, networked, jitter, movement, maxError });
     }
 
+    static churn(origin) {
+        const SESSION = new PresentationSession({ stepMs: 50, networked: true, metadataType: Metadata });
+        let index = 0,
+            generation = 0,
+            active = false,
+            lastReceipt = -Infinity;
+        const PACKETS = [];
+        for (let tick = 0; tick < 75; tick++) {
+            const TIME = tick * 50;
+            const RECEIPT = Math.max(lastReceipt + 0.001, origin + TIME + [0, 24, 0, 32, 13, 2][tick % 6]);
+            let attached = tick % 5 !== 1 && tick % 5 !== 4;
+            if (attached && !active) {
+                generation++;
+            }
+            PACKETS.push({ time: TIME, receipt: RECEIPT, attached, generation });
+            lastReceipt = RECEIPT;
+            active = attached;
+            if (tick > 0 && tick % 7 === 0) {
+                // A confirmed correction with the same authority timestamp.
+                attached = !active;
+                if (attached) {
+                    generation++;
+                }
+                lastReceipt += 0.001;
+                PACKETS.push({ time: TIME, receipt: lastReceipt, attached, generation });
+                active = attached;
+            }
+        }
+        let observed = 0,
+            previous = -Infinity;
+        for (let draw = 0; draw <= 450; draw++) {
+            const NOW = origin + draw * (1000 / 120);
+            while (index < PACKETS.length && PACKETS[index].receipt <= NOW) {
+                const PACKET = PACKETS[index++];
+                assert.ok(
+                    SESSION.capture(
+                        {
+                            timeMs: PACKET.time,
+                            mode: index === 1 ? 'reset' : 'continuous',
+                            metadata: { active: PACKET.attached, phase: PACKET.generation },
+                        },
+                        PACKET.receipt,
+                        (roster) => {
+                            roster.point('root', { x: PACKET.time, y: 0, z: 0 });
+                            if (PACKET.attached) {
+                                roster.point('grip', { x: PACKET.time, y: 2, z: 0 }, PACKET.generation);
+                            }
+                        },
+                    ),
+                );
+            }
+            SESSION.present(NOW, (frame) => {
+                assert.ok(frame.timeMs >= previous, 'same revision display time cannot reverse');
+                previous = frame.timeMs;
+                assert.ok(Number.isFinite(frame.require('root').x));
+                assert.equal(frame.has('grip', frame.metadata.phase), frame.metadata.active);
+                if (frame.metadata.active) {
+                    assert.ok(Number.isFinite(frame.require('grip', frame.metadata.phase).x));
+                    observed++;
+                }
+            });
+        }
+        assert.ok(observed > 100, 'real attachment lifetimes were displayed');
+    }
+
     static registry() {
         const ACTORS = new ActorRegistry({ adapter: NodePose });
         const ROOT = { x: 0 },
@@ -267,6 +337,9 @@ for (const TPS of [10, 20, 60]) {
     }
 }
 assert.throws(() => SessionCases.motion(20, 120, true, false, 'raw-blade'), /share one displayed clock/);
+for (const ORIGIN of [0, 20546.174, 1000000000.17]) {
+    SessionCases.churn(ORIGIN);
+}
 SessionCases.registry();
 console.log(
     'Presentation contract: strict schema, scoped display, synchronized roster, topology, rollback, jitter and mutation checks passed.',

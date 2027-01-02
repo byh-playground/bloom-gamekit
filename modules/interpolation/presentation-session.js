@@ -431,18 +431,18 @@ export class PresentationSession {
         }
         this.#frame?.close();
         const VIEW = this.#runtime.frame(nowMs);
-        const TIME = VIEW.timeMs;
+        const TIME = Math.max(this.#firstTime, VIEW.timeMs);
         // Until the first captured identity is on the delayed playhead,
         // there is nothing to render. Never substitute the raw startup pose.
-        if (TIME < this.#firstTime) {
+        if (!VIEW.atOrAfter(this.#firstTime)) {
             this.#frame = null;
             return null;
         }
-        if (TIME < this.#history[0].timeMs - 1e-7) {
+        if (!VIEW.atOrAfter(this.#history[0].timeMs)) {
             throw new Error('Presentation history does not cover the display clock');
         }
         let index = this.#history.length - 1;
-        while (index > 0 && this.#history[index].timeMs > TIME + 1e-7) {
+        while (index > 0 && !VIEW.atOrAfter(this.#history[index].timeMs)) {
             index--;
         }
         const CURRENT = this.#history[index],
