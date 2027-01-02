@@ -1,6 +1,12 @@
 # interpolation
 
-**대표 사례:** [pinmori `src/renderer.js`](https://github.com/byh-playground/pinmori/blob/main/src/renderer.js) (2026-12-19 main 확인)
+**대표 사례:** [bloom-taekwondo `src/dojang/online-pose.js`](https://github.com/byh-playground/bloom-taekwondo/blob/main/src/dojang/online-pose.js) (2027-01-03 main 확인)
+
+**엄격한 표시 경계 적용 사례 (BLOOM 무술 3종):** 태권도 `PeerPoseView`, [유도 `PoseBuffer`](https://github.com/byh-playground/bloom-taekwondo/blob/main/src/judo/view/pose.js), [검술 `SwordPoseView`](https://github.com/byh-playground/bloom-taekwondo/blob/main/src/sword/view/pose.js)는 싱글·온라인의 권위 주기만 달리하고 같은 `PresentationSession` 경계를 사용한다. 태권도의 관절·샌드백·격파판, 유도의 관절·잡기 연결·힘/방향, 검술의 몸·검·절단 조각·과일은 타입·세대를 선언한 같은 표시 프레임에서 읽는다. 피격·승패·입력 승인 같은 권위 판정은 별도로 유지한다.
+
+**소비 게임 검증:** [presentation-contract.json](https://github.com/byh-playground/bloom-taekwondo/blob/main/presentation-contract.json)은 3종의 로컬/온라인 입력 표본 진입점과 실제 렌더 경계를 선언한다. [physical-pose-timeline.mjs](https://github.com/byh-playground/bloom-taekwondo/blob/main/tests/physical-pose-timeline.mjs)는 연속 포즈·부속·생명주기·지터를, [presentation-contract.mjs](https://github.com/byh-playground/bloom-taekwondo/blob/main/tests/presentation-contract.mjs)는 누락 및 원본 우회 결함 주입이 실패하는지를 검증한다.
+
+**기존 저수준 사례:** [pinmori `src/renderer.js`](https://github.com/byh-playground/pinmori/blob/main/src/renderer.js) (2026-12-19 main 확인). 기존 소비 게임은 rally-frontier, bloom-takraw, budmori-io, yarn-mayhem 등이다.
 
 **HTML 실행 프리뷰:** [interpolation](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/interpolation.html) · [interpolation-frame](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/interpolation-frame.html)
 
