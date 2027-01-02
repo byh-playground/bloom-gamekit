@@ -566,7 +566,15 @@ export class UniformGrid {
             return EXACT_COUNT;
         }
         if (this.#plain && group < 0) {
-            return this.#collectPlainInto(this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out, EXACT_COUNT, TOTAL_LIMIT);
+            return this.#collectPlainInto(
+                this.cellX(minX),
+                this.cellY(minY),
+                this.cellX(maxX),
+                this.cellY(maxY),
+                out,
+                EXACT_COUNT,
+                TOTAL_LIMIT,
+            );
         }
         const BUCKETS = this.#bucketsFor(group);
         if (this.#clamp) {
