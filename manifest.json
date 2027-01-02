@@ -3,7 +3,7 @@
   "modules": [
     {
       "file": "interpolation.js",
-      "sha256": "23c5b6acf57e759447f8c68360a1e20ec6d082545860bd79fa5b5154b0db1618"
+      "sha256": "5a37580aa588a2f9dddbc524ef44447e936ef377ba4dd0e7e60019210bb0eb09"
     },
     {
       "file": "rendering.js",
@@ -47,7 +47,7 @@
     },
     {
       "file": "spatial.js",
-      "sha256": "3694c37d80246faf7446a5d9be02b2229a93b35e135f732bfbfd96b873bdcb27"
+      "sha256": "da8874fcf62d0d348de546a799f1b86363e2bab2214243c87161eb544ee454ae"
     },
     {
       "file": "pathfield.js",
@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "82feae300752de6e0ccbf321796025fea3ad1f1949ecc59758ab7dfb4b0092ce"
+      "sha256": "ce066c24737c5641afc5d6610038524ab76b376942ccaa338e6901c568d3f5ef"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "34f76f5a80ed1ee80f3fc56d081dea3c9eb97238b311c004d4e7af31bc280966"
+      "sha256": "63bfe54ea8b3380956685623aae948100a7962d906791645e5d58f08d2151d8e"
     },
     {
       "file": "camera.js",
@@ -147,7 +147,7 @@
     },
     {
       "file": "contact-solver.js",
-      "sha256": "84384af79cbcd4facbe52faf91a8bbfd1a6beae35910accffa19fd4818de03e7"
+      "sha256": "ce5e5f63698214dfd206c584a2a67649ca16091af54337bb5328dc7a2fb3847c"
     },
     {
       "file": "motion.js",
@@ -276,6 +276,10 @@
     {
       "file": "quality-gate.mjs",
       "sha256": "188ce47a28e10ca6a9a065215ffc982bbcaf05a1a3ff40c72ece4f727aab0b88"
+    },
+    {
+      "file": "presentation-check.mjs",
+      "sha256": "17e2000db98eb551da5daee46607ee0e59c7230441df4fa035cd6638a8adaf28"
     }
   ],
   "assets": [

@@ -2425,6 +2425,15 @@ var PresentationRuntime = class {
       nowMs,
       revision: this.#revision,
       timeMs: DISPLAY_TIME,
+      // Track birth/removal compares in this exact coordinate space.
+      // Discrete consumers must use the same comparison, not a separate
+      // epsilon or rounded logical tick (especially with a nonzero origin).
+      atOrAfter: (timeMs) => {
+        CHECK();
+        FINITE(timeMs, "authority timeMs");
+        const SAMPLE_AT = this.#playhead ? this.#origin + DISPLAY_TIME : nowMs - this.#delayMs;
+        return SAMPLE_AT >= this.#origin + timeMs;
+      },
       nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
       /**
        * 같은 revision의 다음 연속 표본에 한해, 시계와 보간 이력이 허용하는 게시 마감을 읽는다.
@@ -2512,6 +2521,461 @@ var PresentationRuntime = class {
   }
 };
 
+// modules/interpolation/presentation-session.js
+var PresentationContract = class _PresentationContract {
+  static validate(type, source) {
+    const PLAN = COMPILE_RENDER_SCHEMA(type);
+    _PresentationContract.validateNode(PLAN.root, source, "");
+    return PLAN;
+  }
+  static validateNode(node, value, path) {
+    if (!value || typeof value !== "object") {
+      throw new TypeError("Expected render data at " + (path || "<root>"));
+    }
+    for (const KEY in value) {
+      if (Object.hasOwn(value, KEY) && !node.children.has(KEY)) {
+        throw new TypeError("Undeclared render field: " + path + KEY);
+      }
+    }
+    for (const CHILD of node.list) {
+      const KEY = CHILD.key;
+      const FIELD = Object.getOwnPropertyDescriptor(value, KEY);
+      const NAME = path + KEY;
+      if (!FIELD || !("value" in FIELD)) {
+        throw new TypeError("Missing render field: " + NAME);
+      }
+      if (CHILD.list.length) {
+        _PresentationContract.validateNode(CHILD, FIELD.value, NAME + ".");
+      } else if (!CHILD.discrete) {
+        FINITE(FIELD.value, NAME);
+      }
+    }
+  }
+  static metadataType(type) {
+    if (!type) {
+      return;
+    }
+    const PLAN = COMPILE_RENDER_SCHEMA(type);
+    if (PLAN.fields.some((field) => field.code !== RenderObject.STEP && field.code !== RenderObject.STATE_KEY)) {
+      throw new TypeError("Presentation metadata must declare discrete STEP or STATE_KEY fields");
+    }
+  }
+  static metadata(type, source) {
+    if (!type) {
+      if (source !== void 0) {
+        throw new TypeError("Declare metadataType before capturing discrete display metadata");
+      }
+      return void 0;
+    }
+    _PresentationContract.validate(type, source);
+    return _PresentationContract.freeze(SNAPSHOT_RENDER_MODEL(type, source));
+  }
+  static freeze(value) {
+    if (value && typeof value === "object" && !Object.isFrozen(value)) {
+      for (const CHILD of Object.values(value)) {
+        _PresentationContract.freeze(CHILD);
+      }
+      Object.freeze(value);
+    }
+    return value;
+  }
+  static track(id, generation) {
+    return generation + ":" + id;
+  }
+};
+var PointRenderObject = class extends RenderObject {
+  static renderSchema = {
+    x: this.POSITION_X,
+    y: this.POSITION_Y,
+    z: this.POSITION_Z
+  };
+};
+var PoseRenderObject = class extends PointRenderObject {
+  static renderSchema = {
+    qx: this.LINEAR,
+    qy: this.LINEAR,
+    qz: this.LINEAR,
+    qw: this.LINEAR
+  };
+};
+var ScalarRenderObject = class extends RenderObject {
+  static renderSchema = { value: this.LINEAR };
+};
+var PresentationRoster = class {
+  #entities = [];
+  #ids = /* @__PURE__ */ new Set();
+  register(id, type, source, generation = 0, options = {}) {
+    if (typeof id !== "string" || !id || this.#ids.has(id)) {
+      throw new TypeError("Expected unique presentation identity: " + id);
+    }
+    this.#ids.add(id);
+    this.#entities.push({ ...options, id, generation, type, source });
+    return this;
+  }
+  point(id, point, generation = 0) {
+    return this.register(id, PointRenderObject, { x: point.x, y: point.y, z: point.z }, generation);
+  }
+  pose(id, point, rotation, generation = 0) {
+    return this.register(
+      id,
+      PoseRenderObject,
+      { x: point.x, y: point.y, z: point.z, qx: rotation.x, qy: rotation.y, qz: rotation.z, qw: rotation.w },
+      generation
+    );
+  }
+  scalar(id, value, generation = 0) {
+    return this.register(id, ScalarRenderObject, { value }, generation);
+  }
+  get entities() {
+    return this.#entities;
+  }
+};
+var FRAME_OWNER = /* @__PURE__ */ Symbol("PresentationSession frame");
+var PresentationFrame = class {
+  #view;
+  #roster;
+  #actors;
+  #models = /* @__PURE__ */ new Map();
+  #active = true;
+  constructor(owner, view, current, next, timeMs) {
+    if (owner !== FRAME_OWNER) {
+      throw new TypeError("PresentationFrame must be created by its session");
+    }
+    this.#view = view;
+    this.#roster = current.roster;
+    this.#actors = current.actors;
+    this.timeMs = timeMs;
+    this.metadata = current.metadata;
+    this.nextMetadata = next.metadata;
+    this.alpha = next.timeMs === current.timeMs ? 0 : Math.min(1, Math.max(0, (timeMs - current.timeMs) / (next.timeMs - current.timeMs)));
+    Object.freeze(this);
+  }
+  close() {
+    this.#active = false;
+    this.#models.clear();
+  }
+  #check() {
+    if (!this.#active) {
+      throw new Error("Presentation frame expired");
+    }
+  }
+  has(id, generation = 0) {
+    this.#check();
+    return this.#roster.get(id)?.generation === generation;
+  }
+  actorParts(registry) {
+    this.#check();
+    if (!this.#actors || this.#actors.registry !== registry) {
+      throw new Error("Presentation frame is not bound to this actor registry; use captureActors");
+    }
+    return this.#actors.parts;
+  }
+  #entry(id, generation) {
+    this.#check();
+    const ENTRY = this.#roster.get(id);
+    if (!ENTRY || ENTRY.generation !== generation) {
+      throw new Error("Unregistered presentation channel: " + id + "/" + generation);
+    }
+    return ENTRY;
+  }
+  #sample(entry, id) {
+    const MODEL = this.#view.sample(entry.track, entry.generation);
+    if (!MODEL) {
+      throw new Error("Missing presentation sample: " + id + "/" + entry.generation);
+    }
+    return MODEL;
+  }
+  require(id, generation = 0) {
+    const ENTRY = this.#entry(id, generation);
+    let model = this.#models.get(id);
+    if (!model) {
+      model = PresentationContract.freeze(SNAPSHOT_RENDER_MODEL(ENTRY.type, this.#sample(ENTRY, id)));
+      this.#models.set(id, model);
+    }
+    return model;
+  }
+  /** Copy a flat numeric schema into reusable packed float storage in
+   * declared field order. No borrowed render model or per-entity DTO leaks. */
+  scalarsInto(id, out, offset = 0, generation = 0) {
+    const ENTRY = this.#entry(id, generation);
+    const PLAN = COMPILE_RENDER_SCHEMA(ENTRY.type);
+    ORDINAL(offset, "offset");
+    if (!PLAN.flatNumeric || !(out instanceof Float32Array || out instanceof Float64Array) || offset + PLAN.fields.length > out.length) {
+      throw new TypeError("scalarsInto requires flat numeric fields and sufficient packed float storage");
+    }
+    const MODEL = this.#sample(ENTRY, id);
+    for (let index = 0; index < PLAN.fields.length; index++) {
+      out[offset + index] = MODEL[PLAN.fields[index].name];
+    }
+    return PLAN.fields.length;
+  }
+  forEachIdentity(visit) {
+    this.#check();
+    for (const [ID, ENTRY] of this.#roster) {
+      visit(ID, ENTRY.generation);
+    }
+  }
+  point(id, out, generation = 0) {
+    const MODEL = this.#sample(this.#entry(id, generation), id);
+    out.x = FINITE(MODEL.x, id + ".x");
+    out.y = FINITE(MODEL.y, id + ".y");
+    out.z = FINITE(MODEL.z, id + ".z");
+    return out;
+  }
+  pose(id, point, rotation, generation = 0) {
+    const SOURCE = this.#sample(this.#entry(id, generation), id);
+    point.x = FINITE(SOURCE.x, id + ".x");
+    point.y = FINITE(SOURCE.y, id + ".y");
+    point.z = FINITE(SOURCE.z, id + ".z");
+    const N = Math.hypot(SOURCE.qx, SOURCE.qy, SOURCE.qz, SOURCE.qw);
+    if (!(N > 0) || !Number.isFinite(N)) {
+      throw new Error("Missing quaternion presentation channel: " + id);
+    }
+    rotation.x = SOURCE.qx / N;
+    rotation.y = SOURCE.qy / N;
+    rotation.z = SOURCE.qz / N;
+    rotation.w = SOURCE.qw / N;
+    return point;
+  }
+  scalar(id, generation = 0) {
+    return FINITE(this.#sample(this.#entry(id, generation), id).value, id + ".value");
+  }
+  forEach(visit) {
+    this.#check();
+    for (const [ID, ENTRY] of this.#roster) {
+      visit(this.require(ID, ENTRY.generation), ID, ENTRY.generation);
+    }
+  }
+};
+var PresentationSession = class _PresentationSession {
+  #runtime;
+  #history = [];
+  #historyLimit;
+  #metadataType;
+  #revision = -1;
+  #sequence = -1;
+  #latestTime = -Infinity;
+  #firstTime;
+  #frame;
+  #channels = [];
+  #poseSigns = /* @__PURE__ */ new Map();
+  // Shared with MultiplayerController; one authority tick by default.
+  static timing(stepMs, networked = false, { delayMs, adaptiveMaxDelayMs } = {}) {
+    const STEP = FINITE(stepMs, "stepMs");
+    if (STEP <= 0 || typeof networked !== "boolean") {
+      throw new TypeError("Presentation requires positive stepMs and a boolean networked mode");
+    }
+    const DELAY = delayMs ?? STEP;
+    if (!networked && adaptiveMaxDelayMs !== void 0) {
+      throw new TypeError("Adaptive display delay requires a networked authority");
+    }
+    return {
+      stepMs: STEP,
+      delayMs: DELAY,
+      clock: "bounded",
+      ...networked ? { adaptiveMaxDelayMs: adaptiveMaxDelayMs ?? Math.max(DELAY, STEP * 2.5) } : {}
+    };
+  }
+  constructor({ stepMs, networked = false, metadataType, delayMs, adaptiveMaxDelayMs } = {}) {
+    const TIMING = _PresentationSession.timing(stepMs, networked, { delayMs, adaptiveMaxDelayMs });
+    this.#metadataType = metadataType;
+    PresentationContract.metadataType(metadataType);
+    this.#historyLimit = Math.ceil((TIMING.adaptiveMaxDelayMs ?? TIMING.delayMs) / TIMING.stepMs) + 4;
+    this.#runtime = new PresentationRuntime(TIMING);
+  }
+  get latestTime() {
+    return this.#latestTime;
+  }
+  get pacing() {
+    return this.#runtime.pacing;
+  }
+  get historySize() {
+    return this.#history.length;
+  }
+  #normalizePose(source, prev, id) {
+    const N = Math.hypot(source.qx, source.qy, source.qz, source.qw);
+    if (!(N > 0) || !Number.isFinite(N)) {
+      throw new TypeError("Pose quaternion must be nonzero and finite: " + id);
+    }
+    const SIGN = prev && prev.qx * source.qx + prev.qy * source.qy + prev.qz * source.qz + prev.qw * source.qw < 0 ? -1 : 1;
+    return {
+      ...source,
+      qx: SIGN * source.qx / N,
+      qy: SIGN * source.qy / N,
+      qz: SIGN * source.qz / N,
+      qw: SIGN * source.qw / N
+    };
+  }
+  capture(packet, receivedAt, collect) {
+    return this.#capture(packet, receivedAt, collect);
+  }
+  /** Shared-node consumers register at creation time and capture the complete
+   * actor list together. Do not accept a hand-filtered actor snapshot. */
+  captureActors(registry, packet, receivedAt) {
+    if (!registry || typeof registry.captureRequired !== "function" || !packet || packet.entities !== void 0) {
+      throw new TypeError("captureActors requires a registry and a packet header without entities");
+    }
+    const CAPTURE = registry.captureRequired();
+    return this.#capture({ ...packet, entities: CAPTURE.entities }, receivedAt, void 0, {
+      registry,
+      parts: CAPTURE.parts
+    });
+  }
+  #capture(packet, receivedAt, collect, actors) {
+    if (!packet || typeof packet !== "object") {
+      throw new TypeError("A presentation packet is required");
+    }
+    const REVISION = ORDINAL(packet.revision ?? Math.max(0, this.#revision), "revision");
+    const CHANGED = REVISION !== this.#revision;
+    const SEQUENCE = ORDINAL(packet.sequence ?? (CHANGED ? 0 : this.#sequence + 1), "sequence");
+    const TIME = FINITE(packet.timeMs, "timeMs");
+    if (REVISION < this.#revision || !CHANGED && (SEQUENCE <= this.#sequence || TIME < this.#latestTime)) {
+      return false;
+    }
+    let entities = packet.entities;
+    if (collect) {
+      if (entities !== void 0) {
+        throw new TypeError("Use either the snapshot roster or the collector, not both");
+      }
+      const ROSTER2 = new PresentationRoster();
+      if (typeof collect !== "function") {
+        throw new TypeError("Presentation collector must be a function");
+      }
+      const RESULT = collect(ROSTER2);
+      if (RESULT && typeof RESULT.then === "function") {
+        throw new TypeError("Presentation collector must be synchronous");
+      }
+      entities = ROSTER2.entities;
+    }
+    if (!Array.isArray(entities)) {
+      throw new TypeError("A complete presentation roster is required");
+    }
+    const META = PresentationContract.metadata(this.#metadataType, packet.metadata);
+    const PREVIOUS = CHANGED ? null : this.#history.at(-1)?.roster;
+    const SAME_ROSTER = !!PREVIOUS && entities.length === PREVIOUS.size && entities.every((entity) => {
+      const PRIOR = PREVIOUS.get(entity.id);
+      return PRIOR?.generation === (entity.generation ?? 0) && PRIOR.type === entity.type;
+    });
+    const ROSTER = SAME_ROSTER ? PREVIOUS : /* @__PURE__ */ new Map();
+    const SIGNS = /* @__PURE__ */ new Map();
+    const CHANNELS = this.#channels;
+    CHANNELS.length = entities.length;
+    try {
+      for (let index = 0; index < entities.length; index++) {
+        const ENTITY = entities[index];
+        const { id: ID, type: TYPE, source: SOURCE, generation: GENERATION = 0 } = ENTITY;
+        if (typeof ID !== "string" || !ID || !SAME_ROSTER && ROSTER.has(ID)) {
+          throw new TypeError("Expected unique presentation identity: " + ID);
+        }
+        ORDINAL(GENERATION, "generation");
+        if (ENTITY.initialSource !== void 0 || ENTITY.initialTimeMs !== void 0 || ENTITY.endTimeMs !== void 0) {
+          throw new TypeError(
+            "Sub-tick actor lifetimes require the explicit presentation event or low-level timeline contract"
+          );
+        }
+        PresentationContract.validate(TYPE, SOURCE);
+        const LAST = PREVIOUS?.get(ID);
+        const PRIOR = LAST?.generation === GENERATION ? LAST : null;
+        if (LAST && GENERATION < LAST.generation) {
+          throw new Error("Presentation generation went backwards: " + ID);
+        }
+        if (!CHANGED && !PRIOR && this.#history.some((row) => (row.roster.get(ID)?.generation ?? -1) >= GENERATION)) {
+          throw new Error("Reused presentation identity without a new generation: " + ID);
+        }
+        if (PRIOR && PRIOR.type !== TYPE) {
+          throw new Error("Presentation schema changed without a new generation: " + ID);
+        }
+        const TRACK = PRIOR?.track ?? PresentationContract.track(ID, GENERATION);
+        const IS_POSE = TYPE === PoseRenderObject || TYPE.prototype instanceof PoseRenderObject;
+        const POSE = IS_POSE ? this.#normalizePose(SOURCE, CHANGED ? null : this.#poseSigns.get(TRACK), ID) : SOURCE;
+        if (IS_POSE) {
+          SIGNS.set(TRACK, POSE);
+        }
+        if (!SAME_ROSTER) {
+          ROSTER.set(ID, PRIOR ?? { track: TRACK, generation: GENERATION, type: TYPE });
+        }
+        const CHANNEL = CHANNELS[index] ?? (CHANNELS[index] = {});
+        CHANNEL.id = TRACK;
+        CHANNEL.generation = GENERATION;
+        CHANNEL.type = TYPE;
+        CHANNEL.source = POSE;
+        CHANNEL.teleport = ENTITY.teleport;
+        CHANNEL.resetFields = ENTITY.resetFields;
+        CHANNEL.pathPoints = ENTITY.pathPoints;
+      }
+      if (!this.#runtime.capture(
+        { revision: REVISION, sequence: SEQUENCE, timeMs: TIME, mode: packet.mode, entities: CHANNELS },
+        receivedAt
+      )) {
+        return false;
+      }
+    } finally {
+      for (const CHANNEL of CHANNELS) {
+        if (CHANNEL) {
+          CHANNEL.source = CHANNEL.resetFields = CHANNEL.pathPoints = void 0;
+        }
+      }
+    }
+    this.#poseSigns = SIGNS;
+    this.#frame?.close();
+    this.#frame = null;
+    if (CHANGED) {
+      this.#history.length = 0;
+      this.#firstTime = TIME;
+    }
+    const ENTRY = { timeMs: TIME, metadata: META, roster: ROSTER, actors };
+    if (this.#history.at(-1)?.timeMs === TIME) {
+      this.#history[this.#history.length - 1] = ENTRY;
+    } else {
+      this.#history.push(ENTRY);
+    }
+    if (this.#history.length > this.#historyLimit) {
+      this.#history.shift();
+    }
+    this.#latestTime = TIME;
+    this.#sequence = SEQUENCE;
+    this.#revision = REVISION;
+    return true;
+  }
+  frame(nowMs) {
+    if (!this.#history.length) {
+      return null;
+    }
+    this.#frame?.close();
+    const VIEW = this.#runtime.frame(nowMs);
+    const TIME = Math.max(this.#firstTime, VIEW.timeMs);
+    if (!VIEW.atOrAfter(this.#firstTime)) {
+      this.#frame = null;
+      return null;
+    }
+    if (!VIEW.atOrAfter(this.#history[0].timeMs)) {
+      throw new Error("Presentation history does not cover the display clock");
+    }
+    let index = this.#history.length - 1;
+    while (index > 0 && !VIEW.atOrAfter(this.#history[index].timeMs)) {
+      index--;
+    }
+    const CURRENT = this.#history[index], NEXT = this.#history[index + 1] ?? CURRENT;
+    this.#frame = new PresentationFrame(FRAME_OWNER, VIEW, CURRENT, NEXT, TIME);
+    return this.#frame;
+  }
+  present(nowMs, draw) {
+    const FRAME = this.frame(nowMs);
+    if (!FRAME) {
+      return void 0;
+    }
+    try {
+      const RESULT = draw(FRAME);
+      if (RESULT && typeof RESULT.then === "function") {
+        throw new TypeError("Presentation draw must be synchronous");
+      }
+      return RESULT;
+    } finally {
+      FRAME.close();
+    }
+  }
+};
+
 // modules/interpolation/actor-registry.js
 var ActorRegistryRules = class {
   static resetParts(parts) {
@@ -2547,7 +3011,7 @@ var ActorRegistry = class {
         throw new TypeError("pose adapter requires capture and apply");
       }
       COMPILE_RENDER_SCHEMA(type);
-      PARTS.push({ node, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
+      PARTS.push({ node, root, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
       this.#nodes.add(node);
     };
     ADD(root, adapter);
@@ -2610,12 +3074,60 @@ var ActorRegistry = class {
     }
     return this.#entities;
   }
+  /** One complete strict capture, including the visual-node lifetime roster.
+   * Capture only once via PresentationSession.captureActors. */
+  captureRequired() {
+    for (const ACTOR of this.#actors.values()) {
+      if (ACTOR.mode === "predicted") {
+        throw new Error("Predicted nodes must use a declared presentation sample");
+      }
+    }
+    const ENTITIES = this.capture();
+    const PARTS = ENTITIES.map(
+      ({ root, node, type, id, generation, restore }) => Object.freeze({ root, node, type, id, generation, restore })
+    );
+    return { entities: ENTITIES, parts: Object.freeze(PARTS) };
+  }
   /** 루트의 추가 표시 채널(예: 발사체 진행률)을 같은 프레임에서 읽습니다. */
   modelFor(frame, root) {
     const ACTOR = this.#actors.get(root);
     return ACTOR && frame?.modelFor(ACTOR.parts[0].source);
   }
   /** 동기 draw 동안만 표시 포즈를 적용하고 예외가 나더라도 역순으로 복원합니다. */
+  /** Strict display uses the captured visual-node roster, not the current
+   * authority registry. Draw only the roots/parts supplied to the callback;
+   * removed nodes retain display lifetime until their captured frame expires. */
+  presentRequired(frame, draw) {
+    if (!(frame instanceof PresentationFrame)) {
+      throw new TypeError("A required PresentationSession frame is needed");
+    }
+    if (this.#drawing) {
+      throw new Error("nested actor presentation");
+    }
+    this.#drawing = true;
+    try {
+      const PARTS = frame.actorParts(this);
+      const ROOTS = /* @__PURE__ */ new Set();
+      for (const PART of PARTS) {
+        const POSE = frame.require(PART.id, PART.generation);
+        PART.type.capture(PART.restore, PART.node, "restore");
+        this.#applied.push(PART);
+        PART.type.apply(PART.node, POSE);
+        ROOTS.add(PART.root);
+      }
+      const RESULT = draw(
+        [...ROOTS],
+        PARTS.map((part) => part.node)
+      );
+      if (RESULT && typeof RESULT.then === "function") {
+        throw new TypeError("Actor presentation draw must be synchronous");
+      }
+      return RESULT;
+    } finally {
+      this.#restore();
+    }
+  }
+  /** Existing low-level presentation contract for unmigrated consumers. */
   present(frame, draw) {
     if (this.#drawing) {
       throw new Error("nested actor presentation");
@@ -2639,11 +3151,14 @@ var ActorRegistry = class {
       }
       return draw();
     } finally {
-      this.#drawing = false;
-      while (this.#applied.length) {
-        const PART = this.#applied.pop();
-        PART.type.apply(PART.node, PART.restore);
-      }
+      this.#restore();
+    }
+  }
+  #restore() {
+    this.#drawing = false;
+    while (this.#applied.length) {
+      const PART = this.#applied.pop();
+      PART.type.apply(PART.node, PART.restore);
     }
   }
 };
@@ -2705,8 +3220,14 @@ export {
   ActorRegistry,
   CorrectionOffset,
   InterpolationTimeline,
+  PointRenderObject,
+  PoseRenderObject,
+  PresentationFrame,
+  PresentationRoster,
   PresentationRuntime,
+  PresentationSession,
   RenderObject,
+  ScalarRenderObject,
   SpritePose,
   TransformPose,
   SNAPSHOT_RENDER_MODEL as snapshotRenderModel
