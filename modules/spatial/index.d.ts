@@ -100,7 +100,8 @@ export class UniformGrid<Item = number> {
         maxX: number,
         maxY: number,
         out: Int32Array | Uint32Array | number[],
-        group?: number, maxResults?: number,
+        group?: number,
+        maxResults?: number,
     ): number;
     /** `queryRectInto(x - radius, y - radius, x + radius, y + radius, out, group)`. */
     queryCircleInto(
@@ -108,7 +109,8 @@ export class UniformGrid<Item = number> {
         y: number,
         radius: number,
         out: Int32Array | Uint32Array | number[],
-        group?: number, maxResults?: number,
+        group?: number,
+        maxResults?: number,
     ): number;
     /**
      * The items of a cell (an empty array when unused). Valid until the next change; do not modify. On a plain grid
